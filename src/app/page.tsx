@@ -108,6 +108,8 @@ function NetChart({ series }: { series: BacktestResponse['backtest']['series'] }
 
 export default function Home() {
   const [trending, setTrending] = useState<Pool[]>([]);
+  const [established, setEstablished] = useState<Pool[]>([]);
+  const [showAllTrending, setShowAllTrending] = useState(false);
   const [trendingError, setTrendingError] = useState<string | null>(null);
   const [source, setSource] = useState<string>('');
   const [query, setQuery] = useState('');
@@ -132,6 +134,7 @@ export default function Home() {
       .then((d) => {
         if (d.error) throw new Error(d.error);
         setTrending(d.pools ?? []);
+        setEstablished(d.established ?? []);
         setSource(d.source ?? '');
       })
       .catch((e) => setTrendingError(e.message));
@@ -219,6 +222,10 @@ export default function Home() {
     };
   }, [selected, result, kind, sizeUsd, binsBelow, binsAbove, binStepBps]);
 
+  // Default view: established pools (majors, deep TVL, 30+ days old).
+  // The raw trending feed stays one click away.
+  const shownPools = showAllTrending || established.length === 0 ? trending : established;
+
   return (
     <main>
       <header className="page-head">
@@ -235,7 +242,7 @@ export default function Home() {
       <section className="card">
         <h2>1 · Find a pool</h2>
         <p className="muted">
-          Paste a token mint, a pool address, or a token name. Or pick a trending Solana pool below.
+          Paste a token mint, a pool address, or a token name. Or pick an established Solana pool below.
         </p>
         <input
           value={query}
@@ -292,10 +299,18 @@ export default function Home() {
       </section>
 
       <section className="card">
-        <h2>Trending Solana pools</h2>
+        <h2>{showAllTrending ? 'Trending Solana pools' : 'Established Solana pools'}</h2>
+        <p className="muted">
+          {showAllTrending
+            ? 'The raw trending feed — newest memecoins included.'
+            : 'Majors only: SOL, stablecoins, and blue-chip Solana tokens on both sides, TVL ≥ $100k, at least 30 days old. Deeper liquidity and longer history — a saner starting point for a backtest.'}
+        </p>
+        <button className="btn" onClick={() => setShowAllTrending((v) => !v)}>
+          {showAllTrending ? 'Show established pools only' : 'Show all trending pools'}
+        </button>
         {trendingError && <p className="error">{trendingError}</p>}
-        {trending.length === 0 && !trendingError && <p className="muted">Loading trending pools…</p>}
-        {trending.length > 0 && (
+        {shownPools.length === 0 && !trendingError && <p className="muted">Loading pools…</p>}
+        {shownPools.length > 0 && (
           <table>
             <thead>
               <tr>
@@ -309,7 +324,7 @@ export default function Home() {
               </tr>
             </thead>
             <tbody>
-              {trending.slice(0, 10).map((p) => (
+              {shownPools.slice(0, 10).map((p) => (
                 <tr
                   key={p.address}
                   className={`clickable ${selected?.address === p.address ? 'selected' : ''}`}

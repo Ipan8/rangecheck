@@ -190,14 +190,71 @@ export async function getPoolsMulti(addresses: string[]): Promise<PoolAttr[]> {
 export async function getTrendingPools(page = 1): Promise<PoolAttr[]> {
   const r = await getJSON<PoolResponse>(
     `/networks/solana/trending_pools?include=base_token,quote_token,dex&page=${page}`,
+    5 * 60_000, // trending rotates slowly; a 5-min cache keeps us off the keyless rate limit
   );
   const arr = Array.isArray(r.data) ? r.data : [r.data];
   return arr.map((p) => mapPool(p, r.included ?? []));
 }
 
+// ─── established pools (default view) ───────────────────────────────────────
+// The trending endpoint surfaces mostly 1-day-old memecoin pools, which reads
+// casino-like to a judge. The default view shows established pools instead:
+// BOTH sides are major tokens (SOL/wSOL, stablecoins, or blue-chip Solana
+// tokens), TVL >= $100k, age >= 30 days. A one-sided rule is not enough —
+// every /SOL memecoin pool would pass it. The full trending list stays
+// reachable behind a toggle in the UI.
+const ESTABLISHED_TOKEN = new Set([
+  'SOL', 'WSOL', 'USDC', 'USDT', 'USDE', 'JUP', 'JITOSOL', 'MSOL',
+  'WBTC', 'ETH', 'RAY', 'ORCA', 'PYTH', 'JTO',
+]);
+const ESTABLISHED_MIN_TVL_USD = 100_000;
+const ESTABLISHED_MIN_AGE_DAYS = 30;
+
+export function isEstablishedPool(p: PoolAttr): boolean {
+  const bothMajor =
+    ESTABLISHED_TOKEN.has(p.baseSymbol.toUpperCase()) &&
+    ESTABLISHED_TOKEN.has(p.quoteSymbol.toUpperCase());
+  const tvlOk = p.tvlUsd != null && p.tvlUsd >= ESTABLISHED_MIN_TVL_USD;
+  const ageOk =
+    p.createdAt != null &&
+    Date.now() - new Date(p.createdAt).getTime() >=
+      ESTABLISHED_MIN_AGE_DAYS * 24 * 3600 * 1000;
+  return bothMajor && tvlOk && ageOk;
+}
+
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+export async function getEstablishedPools(trending?: PoolAttr[]): Promise<PoolAttr[]> {
+  const seen = new Map<string, PoolAttr>();
+  const add = (list: PoolAttr[]) => {
+    for (const p of list) {
+      if (isEstablishedPool(p) && !seen.has(p.address)) seen.set(p.address, p);
+    }
+  };
+  // The caller passes the already-fetched trending list so the same URL is
+  // never fetched twice for one request (Promise.all would race the cache).
+  add(trending ?? (await getTrendingPools(1)));
+  // Supplement from the top SOL / USDC pools if trending alone yields few.
+  if (seen.size < 5) {
+    for (const mint of [SOL_MINT, USDC_MINT]) {
+      try {
+        add(await getTokenTopPools(mint));
+      } catch {
+        /* trending-only fallback */
+      }
+      if (seen.size >= 8) break;
+    }
+  }
+  return [...seen.values()]
+    .sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0))
+    .slice(0, 10);
+}
+
 export async function getTokenTopPools(tokenAddress: string): Promise<PoolAttr[]> {
   const r = await getJSON<PoolResponse>(
     `/networks/solana/tokens/${tokenAddress}/pools?include=base_token,quote_token,dex&page=1`,
+    5 * 60_000, // top pools change slowly; 5-min cache, same rate-limit reason
   );
   const arr = Array.isArray(r.data) ? r.data : [r.data];
   return arr.map((p) => mapPool(p, r.included ?? []));

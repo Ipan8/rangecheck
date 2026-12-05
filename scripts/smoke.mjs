@@ -21,6 +21,11 @@ function check(name, ok, detail = '') {
 }
 
 async function getJSON(p) {
+  // Live (non-localhost) runs hit a fresh serverless instance per request,
+  // so the in-memory cache can't absorb the burst — pace the calls to stay
+  // under the keyless ~30/min limit. Local runs set no delay.
+  const delayMs = Number(process.env.SMOKE_DELAY_MS ?? 0);
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
   const r = await fetch(`${BASE}${p}`, { signal: AbortSignal.timeout(150_000) });
   const text = await r.text();
   let json = null;
@@ -48,9 +53,29 @@ async function main() {
     check('trending 200', status === 200, `status ${status}`);
     check('trending source field', json && typeof json.source === 'string', json?.source);
     check('trending returns pools', Array.isArray(json?.pools) && json.pools.length >= 5, `${json?.pools?.length} pools`);
+    check('trending returns established list', Array.isArray(json?.established), `${json?.established?.length} established`);
+    const est = json?.established ?? [];
+    check(
+      'established pools are majors-only + TVL>=100k + 30d old',
+      est.length >= 1 &&
+        est.every((p) => {
+          const major = (s) =>
+            ['SOL', 'WSOL', 'USDC', 'USDT', 'USDE', 'JUP', 'JITOSOL', 'MSOL', 'WBTC', 'ETH', 'RAY', 'ORCA', 'PYTH', 'JTO'].includes(
+              (s || '').toUpperCase(),
+            );
+          const bothMajor = major(p.baseSymbol) && major(p.quoteSymbol);
+          const tvlOk = p.tvlUsd != null && p.tvlUsd >= 100_000;
+          const ageOk =
+            p.createdAt != null &&
+            Date.now() - new Date(p.createdAt).getTime() >= 30 * 24 * 3600 * 1000;
+          return bothMajor && tvlOk && ageOk;
+        }),
+      est.map((p) => p.name).join(', '),
+    );
     const p = json?.pools?.[0];
     check('trending pool has address+name+tvl', p?.address && p?.name && p?.tvlUsd != null, p ? `${p.name} tvl=${p.tvlUsd}` : 'none');
-    poolAddr = p?.address;
+    // Downstream checks exercise the DEFAULT view's first pool.
+    poolAddr = (json?.established?.[0]?.address) ?? p?.address;
   }
 
   // 3. Pool by address + OHLCV
