@@ -106,7 +106,7 @@ is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (35 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, breakeven).
+- Math unit tests: `npx tsx scripts/test-math.ts` (34 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, breakeven).
 - API smoke test: `node scripts/smoke.mjs http://localhost:3000` (43 checks against
   live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare).
 - Browser verification: `node scripts/verify-browser.mjs` (Playwright — full user flow,
