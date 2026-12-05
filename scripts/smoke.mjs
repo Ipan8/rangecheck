@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+/**
+ * Smoke test for RangeCheck (local prod server).
+ * Usage: npm start (port 3000) in one shell, then: node scripts/smoke.mjs [baseUrl]
+ * Checks: home page 200 + key strings, /api/trending live data,
+ * /api/pools by address, /api/ohlcv candles, /api/backtest full math.
+ * Writes verify-result.json next to this script. Exit 0 = all pass.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const BASE = process.argv[2] || 'http://localhost:3000';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const OUT = path.join(__dirname, 'verify-result.json');
+
+const checks = [];
+function check(name, ok, detail = '') {
+  checks.push({ name, ok: !!ok, detail: String(detail).slice(0, 300) });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + String(detail).slice(0, 200) : ''}`);
+}
+
+async function getJSON(p) {
+  const r = await fetch(`${BASE}${p}`, { signal: AbortSignal.timeout(150_000) });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* keep raw */ }
+  return { status: r.status, json, text };
+}
+
+const errors = [];
+async function main() {
+  // 1. Home page
+  {
+    const r = await fetch(`${BASE}/`);
+    const text = await r.text();
+    check('home 200', r.status === 200, `status ${r.status}`);
+    check('home has RangeCheck title', text.includes('RangeCheck'));
+    check('home has CoinGecko attribution', text.includes('CoinGecko'));
+    check('home has risk wording', text.toLowerCase().includes('risk'));
+    check('home has wallet section', text.includes('Solana wallet') || text.includes('Loading wallets'));
+  }
+
+  // 2. Trending (live CoinGecko data)
+  let poolAddr = null;
+  {
+    const { status, json } = await getJSON('/api/trending');
+    check('trending 200', status === 200, `status ${status}`);
+    check('trending source field', json && typeof json.source === 'string', json?.source);
+    check('trending returns pools', Array.isArray(json?.pools) && json.pools.length >= 5, `${json?.pools?.length} pools`);
+    const p = json?.pools?.[0];
+    check('trending pool has address+name+tvl', p?.address && p?.name && p?.tvlUsd != null, p ? `${p.name} tvl=${p.tvlUsd}` : 'none');
+    poolAddr = p?.address;
+  }
+
+  // 3. Pool by address + OHLCV
+  if (poolAddr) {
+    const { status, json } = await getJSON(`/api/pools?address=${poolAddr}`);
+    check('pool-by-address 200', status === 200, `status ${status}`);
+    check('pool detail matches address', json?.pool?.address === poolAddr, json?.pool?.name);
+
+    const o = await getJSON(`/api/ohlcv?address=${poolAddr}&timeframe=day&limit=30`);
+    check('ohlcv 200', o.status === 200, `status ${o.status}`);
+    const candles = o.json?.candles ?? [];
+    check('ohlcv returns candles', candles.length >= 1, `${candles.length} candles`);
+    if (candles.length > 0) {
+      const c = candles[0];
+      check('candle shape [t,o,h,l,c,v]', ['t', 'open', 'high', 'low', 'close', 'volume'].every((k) => typeof c[k] === 'number'), JSON.stringify(c).slice(0, 120));
+      check('candles sorted oldest-first', candles.every((x, i) => i === 0 || x.t >= candles[i - 1].t));
+    }
+
+    // 4. Backtest end-to-end (DLMM + CPMM)
+    for (const kind of ['dlmm', 'cpmm']) {
+      const b = await getJSON(`/api/backtest?address=${poolAddr}&kind=${kind}&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);
+      check(`backtest ${kind} 200`, b.status === 200, `status ${b.status} ${b.json?.error ?? ''}`);
+      const r = b.json?.backtest;
+      if (r) {
+        check(`backtest ${kind} net is finite`, Number.isFinite(r.netPct), `netPct=${r.netPct}`);
+        check(`backtest ${kind} fees >= 0`, r.feeIncomeUsd >= 0, `fees=${r.feeIncomeUsd}`);
+        check(`backtest ${kind} series length matches candles`, r.series?.length === r.candlesUsed, `${r.series?.length}/${r.candlesUsed}`);
+        check(`backtest ${kind} time-in-range 0-100`, r.timeInRangePct >= 0 && r.timeInRangePct <= 100, `${r.timeInRangePct}`);
+        check(`backtest ${kind} worst-case 7 rows`, Array.isArray(b.json.worstCase) && b.json.worstCase.length === 7, `${b.json.worstCase?.length}`);
+        check(`backtest ${kind} disclaimer present`, typeof b.json.disclaimer === 'string' && b.json.disclaimer.length > 20);
+        check(`backtest ${kind} timeframe reported`, b.json.timeframeUsed === 'day' || b.json.timeframeUsed === 'hour', b.json.timeframeUsed);
+      } else {
+        check(`backtest ${kind} has result object`, false, b.json?.error ?? 'no backtest');
+      }
+    }
+  } else {
+    errors.push('no pool address from trending — downstream checks skipped');
+  }
+
+  // 5. Error handling: bad address should 502/422, not 500 crash
+  {
+    const { status } = await getJSON('/api/pools?address=11111111111111111111111111111111');
+    check('bad pool address handled (not 500)', status !== 500, `status ${status}`);
+  }
+
+  const failed = checks.filter((c) => !c.ok);
+  const result = {
+    at: new Date().toISOString(),
+    base: BASE,
+    passed: checks.length - failed.length,
+    failed: failed.length,
+    checks,
+    errors,
+  };
+  fs.writeFileSync(OUT, JSON.stringify(result, null, 2));
+  console.log(`\n${result.passed}/${checks.length} checks passed — wrote ${OUT}`);
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+
+main().catch((e) => {
+  console.error('SMOKE FATAL', e);
+  process.exit(2);
+});

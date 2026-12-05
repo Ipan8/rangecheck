@@ -1,0 +1,523 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import type { Holding } from '@/components/WalletPanel';
+
+// Wallet UI is client-only (Wallet Standard discovery reads browser state
+// that does not exist during SSR — rendering it server-side causes a
+// React hydration mismatch, error #418).
+const WalletPanel = dynamic(
+  () => import('@/components/WalletPanel').then((m) => m.WalletPanel),
+  { ssr: false, loading: () => <div className="card"><p className="muted">Loading wallets…</p></div> },
+);
+
+interface Pool {
+  address: string;
+  name: string;
+  dexId: string;
+  baseSymbol: string;
+  quoteSymbol: string;
+  baseAddress: string;
+  quoteAddress: string;
+  priceUsd: number | null;
+  fdvUsd: number | null;
+  tvlUsd: number | null;
+  volume24hUsd: number | null;
+  priceChange24hPct: number | null;
+  txns24h: number | null;
+  feePct: number | null;
+  createdAt: string | null;
+}
+
+interface BacktestResponse {
+  source: string;
+  timeframeUsed: 'day' | 'hour';
+  pool: Pool & { feePctReported: number | null };
+  plan: {
+    kind: string;
+    sizeUsd: number;
+    binsBelow: number;
+    binsAbove: number;
+    binStepBps: number;
+    days: number;
+    feePctUsed: number;
+    feePctAssumed: boolean;
+  };
+  feeApr24h: number | null;
+  backtest: {
+    candlesUsed: number;
+    fromTs: number;
+    toTs: number;
+    entryPrice: number;
+    exitPrice: number;
+    priceChangePct: number;
+    feeIncomeUsd: number;
+    feeIncomePct: number;
+    ilUsd: number;
+    ilPct: number;
+    netUsd: number;
+    netPct: number;
+    maxDrawdownPct: number;
+    timeInRangePct: number;
+    breakevenDay: number | null;
+    series: { t: number; valueUsd: number; feesUsd: number; netPct: number; hodlUsd: number; inRange: boolean; ilPct: number }[];
+  };
+  worstCase: { movePct: number; ilPct: number; inRange: boolean }[];
+  breakevenMovePct: number | null;
+  disclaimer: string;
+}
+
+const fmtUsd = (n: number | null | undefined, d = 2) =>
+  n == null || !Number.isFinite(n) ? '—' : `$${n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 })}`;
+const fmtPct = (n: number | null | undefined, d = 2) =>
+  n == null || !Number.isFinite(n) ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(d)}%`;
+const fmtDate = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+function feeAprOf(p: Pool): number | null {
+  if (p.volume24hUsd == null || p.tvlUsd == null || p.tvlUsd <= 0) return null;
+  const fee = p.feePct ?? 0.0025;
+  return (p.volume24hUsd * 365 * fee) / p.tvlUsd;
+}
+
+function NetChart({ series }: { series: BacktestResponse['backtest']['series'] }) {
+  const W = 640;
+  const H = 180;
+  const pad = 8;
+  const vals = series.map((s) => s.netPct);
+  const min = Math.min(0, ...vals);
+  const max = Math.max(0, ...vals);
+  const span = max - min || 1;
+  const x = (i: number) => pad + (i / Math.max(1, series.length - 1)) * (W - pad * 2);
+  const y = (v: number) => pad + (1 - (v - min) / span) * (H - pad * 2);
+  const points = series.map((s, i) => `${x(i)},${y(s.netPct)}`).join(' ');
+  const zeroY = y(0);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL over the backtest window">
+      <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="4 4" />
+      <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
+      <text x={pad} y={pad + 10} fontSize="11" fill="#888">
+        {fmtPct(max)} max
+      </text>
+      <text x={pad} y={H - pad} fontSize="11" fill="#888">
+        {fmtPct(min)} min
+      </text>
+    </svg>
+  );
+}
+
+export default function Home() {
+  const [trending, setTrending] = useState<Pool[]>([]);
+  const [trendingError, setTrendingError] = useState<string | null>(null);
+  const [source, setSource] = useState<string>('');
+  const [query, setQuery] = useState('');
+  const [pools, setPools] = useState<Pool[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<Pool | null>(null);
+  const [kind, setKind] = useState<'dlmm' | 'cpmm'>('dlmm');
+  const [sizeUsd, setSizeUsd] = useState(1000);
+  const [binsBelow, setBinsBelow] = useState(20);
+  const [binsAbove, setBinsAbove] = useState(10);
+  const [binStepBps, setBinStepBps] = useState(25);
+  const [days, setDays] = useState(30);
+  const [result, setResult] = useState<BacktestResponse | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+
+  useEffect(() => {
+    fetch('/api/trending')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.error) throw new Error(d.error);
+        setTrending(d.pools ?? []);
+        setSource(d.source ?? '');
+      })
+      .catch((e) => setTrendingError(e.message));
+  }, []);
+
+  const search = useCallback(async () => {
+    const q = query.trim();
+    if (!q) return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const isAddr = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
+      let d: { error?: string; pool?: Pool; pools?: Pool[] };
+      if (isAddr) {
+        d = await (await fetch(`/api/pools?address=${encodeURIComponent(q)}`)).json();
+        if (d.error) throw new Error(d.error);
+        const list: Pool[] = d.pool ? [d.pool] : [];
+        setPools(list);
+        if (list.length > 0) setSelected(list[0]);
+        else setSearchError('No pool found at that address.');
+      } else {
+        d = await (await fetch(`/api/pools?token=${encodeURIComponent(q)}`)).json();
+        if (d.error) throw new Error(d.error);
+        let list: Pool[] = d.pools ?? [];
+        if (list.length === 0) {
+          d = await (await fetch(`/api/pools?q=${encodeURIComponent(q)}`)).json();
+          if (d.error) throw new Error(d.error);
+          list = d.pools ?? [];
+        }
+        setPools(list);
+        if (list.length > 0) setSelected(list[0]);
+        if (list.length === 0) setSearchError('No pools found for that input. Try a token mint, a pool address, or a token name.');
+      }
+    } catch (e) {
+      setSearchError(e instanceof Error ? e.message : 'Search failed');
+    } finally {
+      setSearching(false);
+    }
+  }, [query]);
+
+  const runBacktest = useCallback(async () => {
+    if (!selected) return;
+    setRunning(true);
+    setRunError(null);
+    try {
+      const params = new URLSearchParams({
+        address: selected.address,
+        kind,
+        sizeUsd: String(sizeUsd),
+        binsBelow: String(binsBelow),
+        binsAbove: String(binsAbove),
+        binStepBps: String(binStepBps),
+        days: String(days),
+      });
+      const d = await (await fetch(`/api/backtest?${params}`)).json();
+      if (d.error) throw new Error(d.error);
+      setResult(d as BacktestResponse);
+    } catch (e) {
+      setRunError(e instanceof Error ? e.message : 'Backtest failed');
+    } finally {
+      setRunning(false);
+    }
+  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days]);
+
+  const holdingForSelected = useMemo(() => {
+    if (!selected) return null;
+    return holdings.find((h) => h.mint === selected.baseAddress) ?? null;
+  }, [holdings, selected]);
+
+  const planToRecord = useMemo(() => {
+    if (!selected || !result) return null;
+    return {
+      app: 'rangecheck',
+      pool: selected.address,
+      pair: selected.name,
+      kind,
+      sizeUsd,
+      binsBelow: kind === 'dlmm' ? binsBelow : undefined,
+      binsAbove: kind === 'dlmm' ? binsAbove : undefined,
+      binStepBps: kind === 'dlmm' ? binStepBps : undefined,
+      days: result.backtest.candlesUsed,
+      netPct: Number(result.backtest.netPct.toFixed(2)),
+      feePct: Number(result.backtest.feeIncomePct.toFixed(2)),
+      ilPct: Number(result.backtest.ilPct.toFixed(2)),
+    };
+  }, [selected, result, kind, sizeUsd, binsBelow, binsAbove, binStepBps]);
+
+  return (
+    <main>
+      <header className="page-head">
+        <h1>RangeCheck</h1>
+        <p>
+          LP Position Planner for Solana — backtest a liquidity position before you provide
+          it. Fee income vs impermanent loss, on real price history, with the risk in front.
+        </p>
+        <span className="badge">Powered by CoinGecko API</span>
+        {source && <span className="badge">Data: {source === 'coingecko-pro' ? 'CoinGecko Pro API' : 'CoinGecko onchain (keyless)'}</span>}
+        <span className="badge">Solana · devnet for on-chain records</span>
+      </header>
+
+      <section className="card">
+        <h2>1 · Find a pool</h2>
+        <p className="muted">
+          Paste a token mint, a pool address, or a token name. Or pick a trending Solana pool below.
+        </p>
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && search()}
+          placeholder="Token mint, pool address, or name (e.g. SOL)"
+          size={48}
+        />
+        <button className="btn" onClick={search} disabled={searching}>
+          {searching ? 'Searching…' : 'Search'}
+        </button>
+        {searchError && <p className="error">{searchError}</p>}
+        {pools.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Pool</th>
+                <th>DEX</th>
+                <th>Price</th>
+                <th>TVL</th>
+                <th>Vol 24h</th>
+                <th>Fee APR*</th>
+                <th>24h</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pools.map((p) => (
+                <tr
+                  key={p.address}
+                  className={`clickable ${selected?.address === p.address ? 'selected' : ''}`}
+                  onClick={() => {
+                    setSelected(p);
+                    setResult(null);
+                  }}
+                >
+                  <td>{p.name}</td>
+                  <td>{p.dexId || '—'}</td>
+                  <td>{fmtUsd(p.priceUsd, 6)}</td>
+                  <td>{fmtUsd(p.tvlUsd, 0)}</td>
+                  <td>{fmtUsd(p.volume24hUsd, 0)}</td>
+                  <td>{p.tvlUsd ? fmtPct((feeAprOf(p) ?? 0) * 100) : '—'}</td>
+                  <td className={p.priceChange24hPct != null && p.priceChange24hPct < 0 ? 'bad' : 'good'}>
+                    {fmtPct(p.priceChange24hPct)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted">
+          * Fee APR = 24h volume × 365 × fee% ÷ TVL. It assumes volume and fee share stay at
+          today&apos;s level — they won&apos;t. Treat it as a snapshot, not a promise.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Trending Solana pools</h2>
+        {trendingError && <p className="error">{trendingError}</p>}
+        {trending.length === 0 && !trendingError && <p className="muted">Loading trending pools…</p>}
+        {trending.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Pool</th>
+                <th>DEX</th>
+                <th>Price</th>
+                <th>TVL</th>
+                <th>Vol 24h</th>
+                <th>Fee APR*</th>
+                <th>24h</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trending.slice(0, 10).map((p) => (
+                <tr
+                  key={p.address}
+                  className={`clickable ${selected?.address === p.address ? 'selected' : ''}`}
+                  onClick={() => {
+                    setSelected(p);
+                    setResult(null);
+                  }}
+                >
+                  <td>{p.name}</td>
+                  <td>{p.dexId || '—'}</td>
+                  <td>{fmtUsd(p.priceUsd, 6)}</td>
+                  <td>{fmtUsd(p.tvlUsd, 0)}</td>
+                  <td>{fmtUsd(p.volume24hUsd, 0)}</td>
+                  <td>{p.tvlUsd ? fmtPct((feeAprOf(p) ?? 0) * 100) : '—'}</td>
+                  <td className={p.priceChange24hPct != null && p.priceChange24hPct < 0 ? 'bad' : 'good'}>
+                    {fmtPct(p.priceChange24hPct)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {selected && (
+        <section className="card">
+          <h2>2 · Plan a position — {selected.name}</h2>
+          <p className="muted">
+            Pool <span className="mono">{selected.address}</span> · DEX {selected.dexId || 'unknown'} ·
+            TVL {fmtUsd(selected.tvlUsd, 0)} · Vol 24h {fmtUsd(selected.volume24hUsd, 0)} ·
+            created {selected.createdAt ? new Date(selected.createdAt).toLocaleDateString() : 'unknown'}
+          </p>
+          {holdingForSelected && (
+            <p className="good">
+              Your connected wallet holds {holdingForSelected.uiAmount.toLocaleString()} {selected.baseSymbol}.
+            </p>
+          )}
+          <div>
+            <label>
+              Position type{' '}
+              <select value={kind} onChange={(e) => setKind(e.target.value as 'dlmm' | 'cpmm')}>
+                <option value="dlmm">Meteora DLMM (concentrated bins)</option>
+                <option value="cpmm">CPMM full range (Raydium / Orca)</option>
+              </select>
+            </label>
+            <label>
+              Size (USD){' '}
+              <input
+                type="number"
+                min={10}
+                max={1000000}
+                value={sizeUsd}
+                onChange={(e) => setSizeUsd(Number(e.target.value) || 0)}
+              />
+            </label>
+            <label>
+              Horizon (days){' '}
+              <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                {[7, 14, 30, 60, 90, 180].map((d) => (
+                  <option key={d} value={d}>
+                    {d} days
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {kind === 'dlmm' && (
+            <div>
+              <label>
+                Bins below price{' '}
+                <input type="number" min={1} max={200} value={binsBelow} onChange={(e) => setBinsBelow(Number(e.target.value) || 1)} />
+              </label>
+              <label>
+                Bins above price{' '}
+                <input type="number" min={0} max={200} value={binsAbove} onChange={(e) => setBinsAbove(Number(e.target.value) || 0)} />
+              </label>
+              <label>
+                Bin step (bps){' '}
+                <input type="number" min={1} max={1000} value={binStepBps} onChange={(e) => setBinStepBps(Number(e.target.value) || 25)} />
+              </label>
+              <p className="muted">
+                DLMM range ≈ {fmtUsd(selected.priceUsd != null ? selected.priceUsd * Math.pow(1 + binStepBps / 10000, -binsBelow) : null, 6)} –{' '}
+                {fmtUsd(selected.priceUsd != null ? selected.priceUsd * Math.pow(1 + binStepBps / 10000, binsAbove) : null, 6)} (quote per base).
+                Fees accrue only while the price stays inside this range.
+              </p>
+            </div>
+          )}
+          <button className="btn" onClick={runBacktest} disabled={running}>
+            {running ? 'Backtesting…' : 'Run backtest on real history'}
+          </button>
+          {runError && <p className="error">{runError}</p>}
+        </section>
+      )}
+
+      {result && (
+        <>
+          <section className="card">
+            <h2>3 · Backtest result — {result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles of real history</h2>
+            <p className="muted">
+              {fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)} · entry{' '}
+              {fmtUsd(result.backtest.entryPrice, 6)} · exit {fmtUsd(result.backtest.exitPrice, 6)} ·
+              price moved {fmtPct(result.backtest.priceChangePct)}
+            </p>
+            <div className="grid">
+              <div className="stat">
+                <b className={result.backtest.netPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.netPct)}</b>
+                <span>Net ({fmtUsd(result.backtest.netUsd)})</span>
+              </div>
+              <div className="stat">
+                <b className="good">{fmtPct(result.backtest.feeIncomePct)}</b>
+                <span>Fees earned ({fmtUsd(result.backtest.feeIncomeUsd)})</span>
+              </div>
+              <div className="stat">
+                <b className={result.backtest.ilPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.ilPct)}</b>
+                <span>Impermanent loss vs HODL ({fmtUsd(result.backtest.ilUsd)})</span>
+              </div>
+              <div className="stat">
+                <b>{fmtPct(result.backtest.maxDrawdownPct)}</b>
+                <span>Max drawdown</span>
+              </div>
+              <div className="stat">
+                <b>{fmtPct(result.backtest.timeInRangePct, 0)}</b>
+                <span>Time in range</span>
+              </div>
+              <div className="stat">
+                <b>{result.backtest.breakevenDay == null ? 'Never' : `Day ${result.backtest.breakevenDay}`}</b>
+                <span>First breakeven day</span>
+              </div>
+              <div className="stat">
+                <b>{result.feeApr24h == null ? '—' : fmtPct(result.feeApr24h * 100)}</b>
+                <span>Fee APR (24h snapshot)</span>
+              </div>
+            </div>
+            <NetChart series={result.backtest.series} />
+            <p className="muted">Net PnL (%) over the backtest window. Dashed line = breakeven.</p>
+          </section>
+
+          <section className="card">
+            <h2>Risk panel — read this first</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>If price moves</th>
+                  <th>Impermanent loss</th>
+                  <th>In range?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.worstCase.map((w) => (
+                  <tr key={w.movePct}>
+                    <td>{fmtPct(w.movePct, 0)}</td>
+                    <td className={w.ilPct < -5 ? 'bad' : w.ilPct < 0 ? 'warn' : 'good'}>{fmtPct(w.ilPct)}</td>
+                    <td>{w.inRange ? 'Yes' : 'No — fees stop'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p>
+              {result.breakevenMovePct != null ? (
+                <>
+                  Fees from this backtest ({fmtPct(result.backtest.feeIncomePct)}) stop covering
+                  impermanent loss if the price moves beyond{' '}
+                  <b>{fmtPct(result.breakevenMovePct, 0)}</b>.
+                </>
+              ) : (
+                <>Fees from this backtest cover impermanent loss for every price move up to ±200% in the model.</>
+              )}
+            </p>
+            <p className="warn">
+              This pool&apos;s 24h price change is {fmtPct(selected?.priceChange24hPct ?? null)}.
+              {selected?.priceChange24hPct != null && Math.abs(selected.priceChange24hPct) > 20
+                ? ' High 24h volatility — a concentrated range can exit in hours.'
+                : ''}
+              {selected?.tvlUsd != null && selected.tvlUsd < 50000
+                ? ' Low TVL — your position would be a large share of the pool and fee estimates are fragile.'
+                : ''}
+            </p>
+          </section>
+
+          <section className="card">
+            <h2>Assumptions behind these numbers</h2>
+            <ul className="muted">
+              <li>
+                Fee rate used: {(result.plan.feePctUsed * 100).toFixed(2)}%{' '}
+                {result.plan.feePctAssumed
+                  ? '(ASSUMED — the pool reports no fee %, so a DEX default was used)'
+                  : '(reported by the pool)'}
+              </li>
+              <li>Fee estimate = pool volume × fee% × (your position ÷ TVL), only while the price is inside the range (DLMM).</li>
+              <li>HODL benchmark = the same entry capital held 50/50 in the two tokens, no rebalancing.</li>
+              <li>Backtest steps once per daily candle — intraday exits from the range are not modelled.</li>
+              <li>{result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles used ({fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)}){result.timeframeUsed === 'hour' ? ' — hourly candles because this pool has less than 7 days of daily history.' : '.'}</li>
+              <li>{result.disclaimer}</li>
+            </ul>
+          </section>
+        </>
+      )}
+
+      <WalletPanel onHoldings={setHoldings} planToRecord={planToRecord} />
+
+      <footer>
+        <p>
+          Market and onchain data: <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko API</a>.
+          Built for the CoinGecko API × Superteam Solana Hackathon, Dec 2026. RangeCheck is a
+          planning tool, not financial advice — backtests use past data and past performance
+          does not predict future returns.
+        </p>
+      </footer>
+    </main>
+  );
+}

@@ -1,0 +1,123 @@
+# RangeCheck — LP Position Planner for Solana
+
+> **Backtest a liquidity position before you provide it.** Pick a Solana pool, set a
+> hypothetical position, and see fee income vs impermanent loss over real price history —
+> with the risk in front, not buried.
+
+Built for the **CoinGecko API × Superteam Solana Hackathon** (Long Tail track:
+Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window.
+
+## What it does
+
+1. **Find a pool** — paste a token mint or pool address, or browse trending Solana pools.
+2. **See the token's top pools** — same pair, side by side: TVL, 24h volume, realised fee
+   APR (volume × fee% ÷ TVL), 24h price change.
+3. **Plan a position** — size in USD, Meteora DLMM bins below/above the price (or full-range
+   CPMM), horizon 7–180 days.
+4. **Backtest it on real OHLCV** — fee income vs impermanent loss, day by day, plus max
+   drawdown, % time in range, and the first breakeven day.
+5. **Read the risk panel first** — worst-case IL at −50%/−25%/−10%/+10%/+25%/+50%/+100%
+   price moves, and the price move at which fees stop covering IL. Every assumption is
+   listed next to the number it feeds.
+
+No profits are promised. Every result is labelled a backtest on past data.
+
+## How CoinGecko API is used
+
+All market data comes from CoinGecko's onchain API (GeckoTerminal dataset):
+
+| Endpoint | Used for |
+|---|---|
+| `GET /networks/solana/trending_pools` | Trending Solana pools on the home screen |
+| `GET /networks/solana/tokens/{address}/pools` | Top pools for a token (comparison table) |
+| `GET /networks/solana/pools/{address}` | Pool detail: price, TVL, volume, fee %, transactions |
+| `GET /networks/solana/pools/{address}/ohlcv/{timeframe}` | Real OHLCV candles that drive the backtest |
+| `GET /search/pools` | Pool search by name/symbol |
+
+The server data layer (`src/lib/coingecko.ts`) switches base URL from env:
+
+- **No key (default):** keyless GeckoTerminal API `api.geckoterminal.com/api/v2` — the same
+  onchain dataset, no sign-up. (Note: `api.coingecko.com/api/v3/onchain/*` returns 401
+  without a key — verified live 5 Dec 2026.)
+- **With `COINGECKO_API_KEY`:** CoinGecko Pro API `pro-api.coingecko.com/api/v3/onchain`
+  with the `x-cg-pro-api-key` header — deeper history (back to Sep 2021), 500 RPM,
+  exclusive endpoints.
+
+All calls are proxied through Next.js route handlers (`src/app/api/*`) with a 60s
+(pool) / 5-min (OHLCV) server-side cache, so the key never reaches the browser.
+Data is attributed wherever shown ("Powered by CoinGecko API").
+
+## How Solana is used
+
+- **Wallet connect (Wallet Standard)** via `@solana/kit` 8 + `@solana/kit-plugin-wallet`
+  + `@solana/react` — no wallet-adapter. Transaction v1.
+- **Read-only on-chain read:** the connected wallet's SPL token balances
+  (`getTokenAccountsByOwner`) prefill the planner with what you actually hold.
+- **Signed transaction (devnet, $0):** "Record this plan on-chain" signs a **memo
+  transaction on devnet** containing the plan summary (pool, size, range, backtest
+  verdict hash). It moves no funds; the signature links to Solana Explorer. Mainnet is
+  never touched — there is no real-money move anywhere in the app.
+- No private keys or seeds are ever asked for, stored, or used by the app.
+
+## The math (honest, documented)
+
+`src/lib/lp-math.ts` — ported from the Meridian DLMM paper-trading evaluator
+(dry-run validated Nov 2026):
+
+- **CPMM (Raydium AMM / full-range):** classic IL, `IL(r) = 2√r/(1+r) − 1`.
+- **DLMM (Meteora):** bin model — position starts ~100% in quote spread over N bins below
+  entry; bins convert quote→base as price crosses them; **fees accrue only while the
+  price is inside the range**, at the pool's realised fee rate (volume × fee% × position
+  share of TVL).
+- **HODL benchmark:** the same entry capital held 50/50 without rebalancing.
+- **Approximations, shown in-app:** pool fee % is `null` on some pools → DEX default fee
+  is used and flagged as an assumption; OHLCV volume is pool volume, not fee volume;
+  the backtest steps once per daily candle (intraday range exits are not modelled).
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env.local   # optional — app works without a key (keyless path)
+npm run dev                  # http://localhost:3000
+```
+
+`.env.local` (never committed):
+
+```env
+COINGECKO_API_KEY=            # optional — CoinGecko Analyst/Pro key (server-side only)
+NEXT_PUBLIC_SOLANA_RPC_URL=https://api.devnet.solana.com
+```
+
+Production build: `npm run build && npm start`. Deploy: Vercel (import the repo, set the
+env vars above, deploy).
+
+## Screenshots
+
+![Home — trending Solana pools](public/screenshots/01-home.png)
+
+![Backtest result with risk panel](public/screenshots/02-backtest.png)
+
+Screenshots taken from the local production build during verification
+(`verify-2026-12-05/`), 5 Dec 2026. The pool shown (P=NIS / SOL) is a live
+trending pool — its +9,984% fee APR is a 24h snapshot on a $69k TVL pool, which
+is exactly why the risk panel sits next to it.
+
+## Verification
+
+- Math unit tests: `npx tsx scripts/test-math.ts` (26 checks, all pass).
+- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (32 checks against
+  live CoinGecko data — trending, pool detail, OHLCV, DLMM + CPMM backtests).
+- Browser verification: `node scripts/verify-browser.mjs` (Playwright — full user flow,
+  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-05/`).
+
+## Attribution
+
+Market and onchain data: [CoinGecko API](https://www.coingecko.com/en/api) — "Powered by
+CoinGecko API". Built on Solana.
+
+## Disclaimer
+
+RangeCheck is a planning and education tool, not financial advice. Backtests use past
+data; past performance does not predict future returns. Liquidity providing can lose
+money — read the risk panel before any decision.

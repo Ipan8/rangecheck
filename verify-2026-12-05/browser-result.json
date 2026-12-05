@@ -1,0 +1,19 @@
+{
+  "base": "http://localhost:3002",
+  "at": "2026-12-05T16:37:19.777Z",
+  "checks": {
+    "trendingTableRendered": true,
+    "plannerAppeared": true,
+    "backtestRendered": true,
+    "riskPanelRendered": true,
+    "assumptionsRendered": true,
+    "walletPanelRendered": true,
+    "attributionRendered": true,
+    "zeroConsoleErrors": true,
+    "zeroPageErrors": true,
+    "zeroFailedRequests": true
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": []
+}

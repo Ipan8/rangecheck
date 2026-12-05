@@ -1,0 +1,8 @@
+{
+  "simulated": true,
+  "funded": false,
+  "messageValid": "structure+signature",
+  "executionProven": false,
+  "payer": "DpXfdfXFpErZWL2hFb1aj1STNHZffmw8nZyfehnUMPLz",
+  "memoBytes": 220
+}
