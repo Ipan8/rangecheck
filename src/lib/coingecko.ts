@@ -69,9 +69,13 @@ async function getJSON<T>(path: string, ttlMs = TTL_MS): Promise<T> {
   const url = `${base}${path}`;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < ttlMs) return hit.data as T;
-  // The VM's egress proxy is slow/flaky: 60s budget + one retry on timeout.
+  // The VM's egress proxy is slow/flaky: 60s budget + retries on timeout.
+  // The keyless tier is ~30 calls/min shared with everyone behind the same
+  // egress IP, so a 429 is transient, not fatal: honour Retry-After (or
+  // wait 10s) and try again. The retry can only turn a failure into a
+  // success — without it a 429 is a certain 502 for the user.
   let lastErr: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, {
         headers: { Accept: 'application/json', ...headers },
@@ -79,14 +83,22 @@ async function getJSON<T>(path: string, ttlMs = TTL_MS): Promise<T> {
       });
       if (!res.ok) {
         const body = await res.text().catch(() => '');
-        throw new Error(`CoinGecko API ${res.status} on ${path}: ${body.slice(0, 200)}`);
+        const err = new Error(`CoinGecko API ${res.status} on ${path}: ${body.slice(0, 200)}`);
+        if (res.status === 429 && attempt < 2) {
+          const retryAfter = Number(res.headers.get('retry-after') ?? 10);
+          const waitMs = Math.min(Math.max(Number.isFinite(retryAfter) ? retryAfter * 1000 : 10_000, 5_000), 30_000);
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        throw err;
       }
       const data = (await res.json()) as T;
       cache.set(url, { at: Date.now(), data });
       return data;
     } catch (e) {
       lastErr = e;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 2000));
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`CoinGecko fetch failed for ${path}`);

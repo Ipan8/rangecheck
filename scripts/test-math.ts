@@ -8,6 +8,8 @@ import {
   dlmmPositionValue,
   backtest,
   feeApr,
+  aprQuality,
+  realizedVolAnnualized,
   worstCaseCurve,
   breakevenMovePct,
   type Candle,
@@ -97,6 +99,35 @@ console.log('Backtest — rising price, DLMM narrow range:');
   // +2%/day vs 5 bins * 0.25% = 1.25% range above entry → out of range after day 1
   check('time in range < 50% (narrow range, fast rise)', r.timeInRangePct < 50, `got ${r.timeInRangePct}`);
   check('fees smaller than CPMM full-range case', r.feeIncomeUsd < 25, `got ${r.feeIncomeUsd}`);
+}
+
+console.log('APR quality flag + realised vol:');
+{
+  // Calibrated on live SOL/USDC (6 Dec 2026): Raydium 0.63x = ok,
+  // Raydium CLMM 7.7x = high, Orca 13.4x = spike.
+  check('aprQuality 0.63x turnover = ok', aprQuality(5_941_147, 9_369_512).flag === 'ok');
+  check('aprQuality 7.7x turnover = high', aprQuality(35_003_617, 4_547_737).flag === 'high');
+  check('aprQuality 13.4x turnover = spike', aprQuality(177_804_076, 13_266_626).flag === 'spike');
+  check('aprQuality reports turnover value', approx(aprQuality(177_804_076, 13_266_626).turnover ?? -1, 13.4, 0.05));
+  check('aprQuality null inputs = unknown', aprQuality(null, 1000).flag === 'unknown');
+  check('aprQuality zero TVL = unknown', aprQuality(1000, 0).flag === 'unknown');
+}
+{
+  // Flat price -> 0 vol.
+  check('realizedVol flat = 0', realizedVolAnnualized(flatCandles(10), 365) === 0);
+  // Alternating 100 / 110 closes: log returns +0.09531 / -0.09531, mean 0,
+  // sample std (population, n) = 0.09531 -> annualised daily = *sqrt(365) ~182%.
+  const alt: Candle[] = [];
+  for (let i = 0; i < 10; i++) {
+    const price = i % 2 === 0 ? 100 : 110;
+    alt.push({ t: 1700000000 + i * 86400, open: price, high: price, low: price, close: price, volume: 1_000_000 });
+  }
+  const v = realizedVolAnnualized(alt, 365);
+  check('realizedVol alternating ±10% ≈ 182% annualised', v != null && Math.abs(v - 182.1) < 2, `got ${v}`);
+  check('realizedVol <2 candles = null', realizedVolAnnualized(flatCandles(1), 365) === null);
+  // Hourly: same alternating closes over 24 hourly bars -> *sqrt(8760).
+  const vH = realizedVolAnnualized(alt, 8760);
+  check('realizedVol hourly annualisation > daily', vH != null && v != null && vH > v, `got ${vH} vs ${v}`);
 }
 
 console.log('Fee APR + worst case:');

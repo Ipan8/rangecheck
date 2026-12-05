@@ -95,8 +95,10 @@ async function main() {
     }
 
     // 4. Backtest end-to-end (DLMM + CPMM)
+    let firstBacktest = null;
     for (const kind of ['dlmm', 'cpmm']) {
       const b = await getJSON(`/api/backtest?address=${poolAddr}&kind=${kind}&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);
+      if (kind === 'dlmm') firstBacktest = b.json;
       check(`backtest ${kind} 200`, b.status === 200, `status ${b.status} ${b.json?.error ?? ''}`);
       const r = b.json?.backtest;
       if (r) {
@@ -110,6 +112,35 @@ async function main() {
       } else {
         check(`backtest ${kind} has result object`, false, b.json?.error ?? 'no backtest');
       }
+    }
+
+    // 4b. Data trace + realised vol (new in the gap-closing upgrade)
+    {
+      const t = firstBacktest?.trace;
+      check('backtest trace lists real calls', Array.isArray(t) && t.length >= 2, t?.map((x) => x.endpoint).join(' | '));
+      check('backtest trace all status 200', Array.isArray(t) && t.every((x) => x.status === 200));
+      check(
+        'backtest trace endpoints are real CoinGecko paths',
+        Array.isArray(t) && t.every((x) => x.endpoint.startsWith('GET /networks/solana/')),
+      );
+      const v = firstBacktest?.realizedVolAnnualizedPct;
+      check('backtest realised vol present or null', v === null || (typeof v === 'number' && v >= 0), `vol=${v}`);
+    }
+
+    // 4c. Same-pair compare (new in the gap-closing upgrade)
+    {
+      const c = await getJSON(`/api/compare?address=${poolAddr}&kind=dlmm&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);
+      check('compare 200', c.status === 200, `status ${c.status} ${c.json?.error ?? ''}`);
+      const rows = c.json?.pools ?? [];
+      check('compare returns >= 2 pools', rows.length >= 2, `${rows.length} pools`);
+      check('compare includes the selected pool', rows.some((r) => r.selected === true));
+      const ranked = rows.filter((r) => typeof r.netPct === 'number');
+      check(
+        'compare rows ranked by net desc',
+        ranked.every((r, i) => i === 0 || r.netPct <= ranked[i - 1].netPct),
+        ranked.map((r) => `${r.name}:${r.netPct?.toFixed(1)}`).join(', '),
+      );
+      check('compare rows carry IL + max DD + time in range', ranked.length > 0 && ranked.every((r) => Number.isFinite(r.ilPct) && Number.isFinite(r.maxDrawdownPct) && Number.isFinite(r.timeInRangePct)));
     }
   } else {
     errors.push('no pool address from trending — downstream checks skipped');

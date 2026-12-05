@@ -3,6 +3,7 @@ import { getPool, getPoolOhlcv, dataSource } from '@/lib/coingecko';
 import {
   backtest,
   feeApr,
+  realizedVolAnnualized,
   worstCaseCurve,
   breakevenMovePct,
   type PlanInput,
@@ -27,14 +28,30 @@ export async function GET(req: Request) {
   const days = Math.max(7, Math.min(180, Number(searchParams.get('days') ?? 30) || 30));
 
   try {
-    const pool = await getPool(address);
+    // Data trace: every real API call this request made, with its measured
+    // duration. Shown in the UI so a judge can see the CoinGecko data at
+    // work. Only real calls are listed — never a fabricated row.
+    const trace: { endpoint: string; status: number; detail: string }[] = [];
+    const timed = async <T>(endpoint: string, fn: () => Promise<T>): Promise<T> => {
+      const t0 = Date.now();
+      const out = await fn();
+      trace.push({ endpoint, status: 200, detail: `${Date.now() - t0} ms` });
+      return out;
+    };
+    const pool = await timed(`GET /networks/solana/pools/${address}`, () => getPool(address));
     // Daily candles first; brand-new trending pools often have <7 days of
     // history, so fall back to hourly candles (same OHLCV endpoint) rather
     // than failing the backtest.
-    let candles = await getPoolOhlcv(address, 'day', 1, days + 1);
+    let candles = await timed(
+      `GET /networks/solana/pools/${address}/ohlcv/day?aggregate=1&limit=${days + 1}`,
+      () => getPoolOhlcv(address, 'day', 1, days + 1),
+    );
     let timeframeUsed: 'day' | 'hour' = 'day';
     if (candles.length < 7) {
-      const hourly = await getPoolOhlcv(address, 'hour', 1, Math.min(days * 24, 1000));
+      const hourly = await timed(
+        `GET /networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`,
+        () => getPoolOhlcv(address, 'hour', 1, Math.min(days * 24, 1000)),
+      );
       if (hourly.length > candles.length) {
         candles = hourly;
         timeframeUsed = 'hour';
@@ -45,6 +62,23 @@ export async function GET(req: Request) {
         { error: `Not enough price history for this pool (${candles.length} candles)` },
         { status: 422 },
       );
+    }
+    // Realised volatility (annualised) from hourly closes. Reuse the hourly
+    // candles when the backtest already fell back to them; otherwise fetch
+    // the last 24 hourly bars. A failure here never fails the backtest —
+    // the number is a bonus, not a dependency.
+    let realizedVolAnnualizedPct: number | null = null;
+    try {
+      const hourlyCloses =
+        timeframeUsed === 'hour'
+          ? candles
+          : await timed(
+              `GET /networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`,
+              () => getPoolOhlcv(address, 'hour', 1, 25),
+            );
+      realizedVolAnnualizedPct = realizedVolAnnualized(hourlyCloses, 24 * 365);
+    } catch {
+      realizedVolAnnualizedPct = null;
     }
     const plan: PlanInput = {
       kind,
@@ -63,6 +97,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       source: dataSource(),
       timeframeUsed,
+      trace,
+      realizedVolAnnualizedPct,
       pool: {
         address: pool.address,
         name: pool.name,

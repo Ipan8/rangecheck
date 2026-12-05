@@ -249,6 +249,46 @@ export function feeApr(volume24hUsd: number, feePct: number, tvlUsd: number): nu
   return (volume24hUsd * 365 * feePct) / tvlUsd;
 }
 
+// ─── APR quality flag ─────────────────────────────────────────────────────
+// The fee APR annualises ONE day of volume. When 24h volume is many times
+// the TVL, the annualised number is a hot-day snapshot, not a yield — e.g.
+// SOL/USDC on Orca recently showed +1,223% APR on 13.4x daily turnover.
+// The flag never hides the number; it labels how much to trust it.
+// Thresholds calibrated on live majors (6 Dec 2026): Raydium SOL/USDC
+// 0.6x turnover = ok; Raydium CLMM 7.7x = high; Orca 13.4x = spike.
+export type AprFlag = 'ok' | 'high' | 'spike' | 'unknown';
+export function aprQuality(
+  volume24hUsd: number | null,
+  tvlUsd: number | null,
+): { turnover: number | null; flag: AprFlag } {
+  if (volume24hUsd == null || tvlUsd == null || tvlUsd <= 0 || volume24hUsd < 0) {
+    return { turnover: null, flag: 'unknown' };
+  }
+  const turnover = volume24hUsd / tvlUsd;
+  if (turnover <= 2) return { turnover, flag: 'ok' };
+  if (turnover <= 10) return { turnover, flag: 'high' };
+  return { turnover, flag: 'spike' };
+}
+
+// ─── Realised volatility ──────────────────────────────────────────────────
+// Annualised standard deviation of log returns over the given candles.
+// periodsPerYear: 365 for daily closes, 8760 for hourly closes.
+// Returns null when fewer than 2 closes exist; 0 for a flat price.
+// (Reference: Arcanum's 24h realised-vol number; same standard formula.)
+export function realizedVolAnnualized(candles: Candle[], periodsPerYear: number): number | null {
+  if (!Array.isArray(candles) || candles.length < 2 || !(periodsPerYear > 0)) return null;
+  const rets: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const prev = candles[i - 1].close;
+    const cur = candles[i].close;
+    if (prev > 0 && cur > 0) rets.push(Math.log(cur / prev));
+  }
+  if (rets.length < 1) return null;
+  const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+  const variance = rets.reduce((a, r) => a + (r - mean) * (r - mean), 0) / rets.length;
+  return Math.sqrt(variance) * Math.sqrt(periodsPerYear) * 100;
+}
+
 /** Worst-case IL curve: IL% at a set of price moves, for the plan's model. */
 export function worstCaseCurve(plan: PlanInput, movesPct: number[]): { movePct: number; ilPct: number; inRange: boolean }[] {
   const p0 = 1; // normalised entry price

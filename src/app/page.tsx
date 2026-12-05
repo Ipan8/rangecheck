@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { aprQuality } from '@/lib/lp-math';
 import type { Holding } from '@/components/WalletPanel';
 
 // Wallet UI is client-only (Wallet Standard discovery reads browser state
@@ -33,6 +34,8 @@ interface Pool {
 interface BacktestResponse {
   source: string;
   timeframeUsed: 'day' | 'hour';
+  trace: { endpoint: string; status: number; detail: string }[];
+  realizedVolAnnualizedPct: number | null;
   pool: Pool & { feePctReported: number | null };
   plan: {
     kind: string;
@@ -68,6 +71,31 @@ interface BacktestResponse {
   disclaimer: string;
 }
 
+interface CompareRow {
+  address: string;
+  name: string;
+  dex: string;
+  tvlUsd: number | null;
+  volume24hUsd: number | null;
+  feePctReported: number | null;
+  selected?: boolean;
+  candlesUsed?: number;
+  timeframeUsed?: 'day' | 'hour';
+  netPct?: number;
+  feeIncomePct?: number;
+  ilPct?: number;
+  maxDrawdownPct?: number;
+  timeInRangePct?: number;
+  breakevenDay?: number | null;
+  error?: string;
+}
+
+interface CompareResponse {
+  source: string;
+  plan: { kind: string; sizeUsd: number; days: number };
+  pools: CompareRow[];
+}
+
 const fmtUsd = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `$${n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 })}`;
 const fmtPct = (n: number | null | undefined, d = 2) =>
@@ -80,29 +108,65 @@ function feeAprOf(p: Pool): number | null {
   return (p.volume24hUsd * 365 * fee) / p.tvlUsd;
 }
 
-function NetChart({ series }: { series: BacktestResponse['backtest']['series'] }) {
+function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['series']; sizeUsd: number }) {
   const W = 640;
   const H = 180;
   const pad = 8;
   const vals = series.map((s) => s.netPct);
-  const min = Math.min(0, ...vals);
-  const max = Math.max(0, ...vals);
+  // HODL benchmark as % vs entry size, so impermanent loss is visible:
+  // the gap between the two lines IS the IL.
+  const hodlVals = series.map((s) => ((s.hodlUsd - sizeUsd) / sizeUsd) * 100);
+  const min = Math.min(0, ...vals, ...hodlVals);
+  const max = Math.max(0, ...vals, ...hodlVals);
   const span = max - min || 1;
   const x = (i: number) => pad + (i / Math.max(1, series.length - 1)) * (W - pad * 2);
   const y = (v: number) => pad + (1 - (v - min) / span) * (H - pad * 2);
   const points = series.map((s, i) => `${x(i)},${y(s.netPct)}`).join(' ');
+  const hodlPoints = series.map((s, i) => `${x(i)},${y(hodlVals[i])}`).join(' ');
   const zeroY = y(0);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL over the backtest window">
-      <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="4 4" />
-      <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
-      <text x={pad} y={pad + 10} fontSize="11" fill="#888">
-        {fmtPct(max)} max
-      </text>
-      <text x={pad} y={H - pad} fontSize="11" fill="#888">
-        {fmtPct(min)} min
-      </text>
-    </svg>
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL vs HODL over the backtest window">
+        <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="4 4" />
+        <polyline points={hodlPoints} fill="none" stroke="#888" strokeWidth="1.5" strokeDasharray="5 3" />
+        <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
+        <text x={pad} y={pad + 10} fontSize="11" fill="#888">
+          {fmtPct(max)} max
+        </text>
+        <text x={pad} y={H - pad} fontSize="11" fill="#888">
+          {fmtPct(min)} min
+        </text>
+      </svg>
+      <p className="muted">
+        <span style={{ color: '#1d4ed8' }}>— Your position (net)</span>
+        {' · '}
+        <span>- - HODL the same capital (no LP)</span>. The gap between the lines is the
+        impermanent loss.
+      </p>
+    </div>
+  );
+}
+
+// Fee APR cell with a quality flag. The APR annualises ONE day of volume:
+// when 24h volume is many times the TVL the number is a hot-day snapshot,
+// not a yield — so it is flagged, never hidden.
+function AprCell({ pool }: { pool: Pool }) {
+  const apr = feeAprOf(pool);
+  const { turnover, flag } = aprQuality(pool.volume24hUsd, pool.tvlUsd);
+  return (
+    <>
+      {pool.tvlUsd ? fmtPct((apr ?? 0) * 100) : '—'}
+      {flag === 'high' && (
+        <span className="flag flag-high" title={`24h volume is ${turnover?.toFixed(1)}× TVL — this APR annualises a hot day; treat it as a snapshot, not a yield.`}>
+          {' '}high turnover
+        </span>
+      )}
+      {flag === 'spike' && (
+        <span className="flag flag-spike" title={`24h volume is ${turnover?.toFixed(1)}× TVL — this APR annualises one extreme day and is not a yield.`}>
+          {' '}spike · {turnover?.toFixed(1)}×
+        </span>
+      )}
+    </>
   );
 }
 
@@ -126,6 +190,9 @@ export default function Home() {
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [compare, setCompare] = useState<CompareResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
 
   useEffect(() => {
@@ -199,6 +266,31 @@ export default function Home() {
     }
   }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days]);
 
+  // Same plan, every top pool for this pair — ranked by backtested net.
+  const runCompare = useCallback(async () => {
+    if (!selected) return;
+    setComparing(true);
+    setCompareError(null);
+    try {
+      const params = new URLSearchParams({
+        address: selected.address,
+        kind,
+        sizeUsd: String(sizeUsd),
+        binsBelow: String(binsBelow),
+        binsAbove: String(binsAbove),
+        binStepBps: String(binStepBps),
+        days: String(days),
+      });
+      const d = await (await fetch(`/api/compare?${params}`)).json();
+      if (d.error) throw new Error(d.error);
+      setCompare(d as CompareResponse);
+    } catch (e) {
+      setCompareError(e instanceof Error ? e.message : 'Compare failed');
+    } finally {
+      setComparing(false);
+    }
+  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days]);
+
   const holdingForSelected = useMemo(() => {
     if (!selected) return null;
     return holdings.find((h) => h.mint === selected.baseAddress) ?? null;
@@ -249,13 +341,14 @@ export default function Home() {
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && search()}
           placeholder="Token mint, pool address, or name (e.g. SOL)"
-          size={48}
+          className="search-input"
         />
         <button className="btn" onClick={search} disabled={searching}>
           {searching ? 'Searching…' : 'Search'}
         </button>
         {searchError && <p className="error">{searchError}</p>}
         {pools.length > 0 && (
+          <div className="tablewrap">
           <table>
             <thead>
               <tr>
@@ -283,7 +376,7 @@ export default function Home() {
                   <td>{fmtUsd(p.priceUsd, 6)}</td>
                   <td>{fmtUsd(p.tvlUsd, 0)}</td>
                   <td>{fmtUsd(p.volume24hUsd, 0)}</td>
-                  <td>{p.tvlUsd ? fmtPct((feeAprOf(p) ?? 0) * 100) : '—'}</td>
+                  <td><AprCell pool={p} /></td>
                   <td className={p.priceChange24hPct != null && p.priceChange24hPct < 0 ? 'bad' : 'good'}>
                     {fmtPct(p.priceChange24hPct)}
                   </td>
@@ -291,10 +384,14 @@ export default function Home() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         <p className="muted">
           * Fee APR = 24h volume × 365 × fee% ÷ TVL. It assumes volume and fee share stay at
           today&apos;s level — they won&apos;t. Treat it as a snapshot, not a promise.
+          A <span className="flag flag-high">high turnover</span> or{' '}
+          <span className="flag flag-spike">spike</span> flag means 24h volume is many times
+          the TVL, so the APR annualises one hot day — it is not a yield.
         </p>
       </section>
 
@@ -311,6 +408,7 @@ export default function Home() {
         {trendingError && <p className="error">{trendingError}</p>}
         {shownPools.length === 0 && !trendingError && <p className="muted">Loading pools…</p>}
         {shownPools.length > 0 && (
+          <div className="tablewrap">
           <table>
             <thead>
               <tr>
@@ -338,7 +436,7 @@ export default function Home() {
                   <td>{fmtUsd(p.priceUsd, 6)}</td>
                   <td>{fmtUsd(p.tvlUsd, 0)}</td>
                   <td>{fmtUsd(p.volume24hUsd, 0)}</td>
-                  <td>{p.tvlUsd ? fmtPct((feeAprOf(p) ?? 0) * 100) : '—'}</td>
+                  <td><AprCell pool={p} /></td>
                   <td className={p.priceChange24hPct != null && p.priceChange24hPct < 0 ? 'bad' : 'good'}>
                     {fmtPct(p.priceChange24hPct)}
                   </td>
@@ -346,6 +444,7 @@ export default function Home() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -414,13 +513,133 @@ export default function Home() {
           )}
           <button className="btn" onClick={runBacktest} disabled={running}>
             {running ? 'Backtesting…' : 'Run backtest on real history'}
+          </button>{' '}
+          <button className="btn btn-ghost" onClick={runCompare} disabled={comparing}>
+            {comparing ? 'Comparing pools…' : 'Compare this plan across the pair’s top pools'}
           </button>
           {runError && <p className="error">{runError}</p>}
+          {compareError && <p className="error">{compareError}</p>}
+          {compare && compare.pools.length > 0 && (
+            <>
+              <h3>Same plan, every top pool for {selected.name} — ranked by backtested net</h3>
+              <p className="muted">
+                The same ${sizeUsd.toLocaleString()} {kind === 'dlmm' ? 'DLMM' : 'CPMM full-range'} plan,
+                {kind === 'dlmm' ? ` ${binsBelow} bins below / ${binsAbove} above at ${binStepBps} bps,` : ''}{' '}
+                {days} days, run on each pool&apos;s own price history. Ranked by net result — the
+                pool with the highest fee APR is not always the one that keeps the most.
+              </p>
+              <div className="tablewrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Pool</th>
+                    <th>DEX</th>
+                    <th>TVL</th>
+                    <th>Net</th>
+                    <th>Fees</th>
+                    <th>IL</th>
+                    <th>Max DD</th>
+                    <th>In range</th>
+                    <th>Breakeven</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {compare.pools.map((r, i) => (
+                    <tr
+                      key={r.address}
+                      className={`clickable ${r.selected ? 'selected' : ''}`}
+                      onClick={() => {
+                        const pool = pools.find((p) => p.address === r.address)
+                          ?? trending.find((p) => p.address === r.address)
+                          ?? established.find((p) => p.address === r.address);
+                        if (pool) {
+                          setSelected(pool);
+                          setResult(null);
+                          setCompare(null);
+                        }
+                      }}
+                    >
+                      <td>{r.error ? '—' : i + 1}</td>
+                      <td>{r.name}{r.selected ? ' (this pool)' : ''}</td>
+                      <td>{r.dex || '—'}</td>
+                      <td>{fmtUsd(r.tvlUsd, 0)}</td>
+                      <td className={r.netPct != null ? (r.netPct >= 0 ? 'good' : 'bad') : ''}>
+                        {r.error ? r.error : fmtPct(r.netPct)}
+                      </td>
+                      <td>{r.feeIncomePct != null ? fmtPct(r.feeIncomePct) : '—'}</td>
+                      <td className={r.ilPct != null && r.ilPct < 0 ? 'bad' : ''}>
+                        {r.ilPct != null ? fmtPct(r.ilPct) : '—'}
+                      </td>
+                      <td>{r.maxDrawdownPct != null ? fmtPct(r.maxDrawdownPct) : '—'}</td>
+                      <td>{r.timeInRangePct != null ? fmtPct(r.timeInRangePct, 0) : '—'}</td>
+                      <td>{r.breakevenDay == null ? (r.error ? '—' : 'Never') : `Day ${r.breakevenDay}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              <p className="muted">Click a row to load that pool into the planner.</p>
+            </>
+          )}
         </section>
       )}
 
       {result && (
         <>
+          <section className="card">
+            <h2>Risk panel — read this first</h2>
+            <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>If price moves</th>
+                  <th>Impermanent loss</th>
+                  <th>In range?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.worstCase.map((w) => (
+                  <tr key={w.movePct}>
+                    <td>{fmtPct(w.movePct, 0)}</td>
+                    <td className={w.ilPct < -5 ? 'bad' : w.ilPct < 0 ? 'warn' : 'good'}>{fmtPct(w.ilPct)}</td>
+                    <td>{w.inRange ? 'Yes' : 'No — fees stop'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+            <p>
+              {result.breakevenMovePct != null ? (
+                <>
+                  Fees from this backtest ({fmtPct(result.backtest.feeIncomePct)}) stop covering
+                  impermanent loss if the price moves beyond{' '}
+                  <b>{fmtPct(result.breakevenMovePct, 0)}</b>.
+                </>
+              ) : (
+                <>Fees from this backtest cover impermanent loss for every price move up to ±200% in the model.</>
+              )}
+            </p>
+            <p>
+              Realised volatility (annualised, from the last 24 hourly closes):{' '}
+              <b>{result.realizedVolAnnualizedPct != null ? fmtPct(result.realizedVolAnnualizedPct, 0) : '—'}</b>.
+              Higher volatility means a concentrated range exits faster — and the worst-case
+              rows above get closer.
+            </p>
+            <p className="warn">
+              This pool&apos;s 24h price change is {fmtPct(selected?.priceChange24hPct ?? null)}.
+              {selected?.priceChange24hPct != null && Math.abs(selected.priceChange24hPct) > 20
+                ? ' High 24h volatility — a concentrated range can exit in hours.'
+                : ''}
+              {selected?.tvlUsd != null && selected.tvlUsd < 50000
+                ? ' Low TVL — your position would be a large share of the pool and fee estimates are fragile.'
+                : ''}
+              {selected?.tvlUsd != null && selected.tvlUsd >= 50000 && (result.plan.sizeUsd / selected.tvlUsd) > 0.01
+                ? ` Your ${fmtUsd(result.plan.sizeUsd, 0)} position is ${((result.plan.sizeUsd / selected.tvlUsd) * 100).toFixed(1)}% of this pool's TVL — fee estimates are fragile at that share, and entering or exiting moves the price.`
+                : ''}
+            </p>
+          </section>
+
           <section className="card">
             <h2>3 · Backtest result — {result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles of real history</h2>
             <p className="muted">
@@ -455,53 +674,19 @@ export default function Home() {
               </div>
               <div className="stat">
                 <b>{result.feeApr24h == null ? '—' : fmtPct(result.feeApr24h * 100)}</b>
-                <span>Fee APR (24h snapshot)</span>
+                <span>
+                  Fee APR (24h snapshot)
+                  {selected && aprQuality(selected.volume24hUsd, selected.tvlUsd).flag === 'high' && (
+                    <span className="flag flag-high">high turnover</span>
+                  )}
+                  {selected && aprQuality(selected.volume24hUsd, selected.tvlUsd).flag === 'spike' && (
+                    <span className="flag flag-spike">spike</span>
+                  )}
+                </span>
               </div>
             </div>
-            <NetChart series={result.backtest.series} />
+            <NetChart series={result.backtest.series} sizeUsd={result.plan.sizeUsd} />
             <p className="muted">Net PnL (%) over the backtest window. Dashed line = breakeven.</p>
-          </section>
-
-          <section className="card">
-            <h2>Risk panel — read this first</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>If price moves</th>
-                  <th>Impermanent loss</th>
-                  <th>In range?</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.worstCase.map((w) => (
-                  <tr key={w.movePct}>
-                    <td>{fmtPct(w.movePct, 0)}</td>
-                    <td className={w.ilPct < -5 ? 'bad' : w.ilPct < 0 ? 'warn' : 'good'}>{fmtPct(w.ilPct)}</td>
-                    <td>{w.inRange ? 'Yes' : 'No — fees stop'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>
-              {result.breakevenMovePct != null ? (
-                <>
-                  Fees from this backtest ({fmtPct(result.backtest.feeIncomePct)}) stop covering
-                  impermanent loss if the price moves beyond{' '}
-                  <b>{fmtPct(result.breakevenMovePct, 0)}</b>.
-                </>
-              ) : (
-                <>Fees from this backtest cover impermanent loss for every price move up to ±200% in the model.</>
-              )}
-            </p>
-            <p className="warn">
-              This pool&apos;s 24h price change is {fmtPct(selected?.priceChange24hPct ?? null)}.
-              {selected?.priceChange24hPct != null && Math.abs(selected.priceChange24hPct) > 20
-                ? ' High 24h volatility — a concentrated range can exit in hours.'
-                : ''}
-              {selected?.tvlUsd != null && selected.tvlUsd < 50000
-                ? ' Low TVL — your position would be a large share of the pool and fee estimates are fragile.'
-                : ''}
-            </p>
           </section>
 
           <section className="card">
@@ -519,6 +704,40 @@ export default function Home() {
               <li>{result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles used ({fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)}){result.timeframeUsed === 'hour' ? ' — hourly candles because this pool has less than 7 days of daily history.' : '.'}</li>
               <li>{result.disclaimer}</li>
             </ul>
+          </section>
+
+          <section className="card">
+            <h2>Data behind this result</h2>
+            <p className="muted">
+              Every number above came from these live CoinGecko API calls (via the server
+              proxy — the key, if any, never reaches the browser). Source:{' '}
+              {result.source === 'coingecko-pro' ? 'CoinGecko Pro API' : 'CoinGecko onchain (keyless)'}.
+            </p>
+            <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>API call</th>
+                  <th>Status</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(result.trace ?? []).map((t, i) => (
+                  <tr key={i}>
+                    <td className="mono">{t.endpoint}</td>
+                    <td className="good">{t.status}</td>
+                    <td>{t.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+            <p className="muted">
+              {result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles
+              ({fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)}). Only calls this
+              request actually made are listed.
+            </p>
           </section>
         </>
       )}

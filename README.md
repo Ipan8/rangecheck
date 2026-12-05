@@ -9,16 +9,17 @@ Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window
 
 ## What it does
 
-1. **Find a pool** — paste a token mint or pool address, or browse trending Solana pools.
+1. **Find a pool** — paste a token mint or pool address, or browse established Solana pools (majors only, TVL ≥ $100k, 30+ days old; the raw trending feed is one click away).
 2. **See the token's top pools** — same pair, side by side: TVL, 24h volume, realised fee
-   APR (volume × fee% ÷ TVL), 24h price change.
+   APR (volume × fee% ÷ TVL), 24h price change. Fee APR carries a quality flag — `high turnover` / `spike` when 24h volume is many times the TVL, because the APR annualises one hot day and is not a yield.
 3. **Plan a position** — size in USD, Meteora DLMM bins below/above the price (or full-range
    CPMM), horizon 7–180 days.
 4. **Backtest it on real OHLCV** — fee income vs impermanent loss, day by day, plus max
-   drawdown, % time in range, and the first breakeven day.
-5. **Read the risk panel first** — worst-case IL at −50%/−25%/−10%/+10%/+25%/+50%/+100%
-   price moves, and the price move at which fees stop covering IL. Every assumption is
-   listed next to the number it feeds.
+   drawdown, % time in range, and the first breakeven day. The chart plots the position against HODL, so the gap between the lines IS the impermanent loss.
+5. **Compare the same plan across the pair's top pools** — the same position run on every top pool for the pair, ranked by backtested net. The pool with the highest fee APR is not always the one that keeps the most.
+6. **Read the risk panel first** — worst-case IL at −50%/−25%/−10%/+10%/+25%/+50%/+100%
+   price moves, the price move at which fees stop covering IL, realised volatility (annualised, from hourly closes), and a warning when your position is a large share of the pool's TVL. Every assumption is
+   listed next to the number it feeds, and a "Data behind this result" panel lists the exact live CoinGecko API calls behind the numbers.
 
 No profits are promised. Every result is labelled a backtest on past data.
 
@@ -105,11 +106,11 @@ is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (26 checks, all pass).
-- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (32 checks against
-  live CoinGecko data — trending, pool detail, OHLCV, DLMM + CPMM backtests).
+- Math unit tests: `npx tsx scripts/test-math.ts` (35 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, breakeven).
+- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (43 checks against
+  live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare).
 - Browser verification: `node scripts/verify-browser.mjs` (Playwright — full user flow,
-  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-05/`).
+  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-gap/`).
 
 ## Attribution
 
