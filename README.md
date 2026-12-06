@@ -9,10 +9,11 @@ Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window
 
 ## Verification (6 Dec 2026)
 
-- Math unit tests: **57/57 pass** (`npx tsx scripts/test-math.ts` — CPMM/DLMM math,
+- Math unit tests: **61/61 pass** (`npx tsx scripts/test-math.ts` — CPMM/DLMM math,
   fee APR, APR quality flags, realised volatility, worst-case curve, both-sided
   breakeven, net = fees + IL + HODL reconciliation, fee-% normalisation,
-  token-security parsing + top-10 share + stablecoin exemption).
+  token-security parsing + top-10 share + stablecoin exemption + RPC error
+  reasons that never leak raw upstream text).
 - Local smoke: **56/56 pass** (`node scripts/smoke.mjs http://localhost:3000` —
   trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data
   trace, realised vol, same-pair compare, name search, reconciliation,
@@ -127,7 +128,7 @@ is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (57 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation, token-security parsing + top-10 share + stablecoin exemption).
+- Math unit tests: `npx tsx scripts/test-math.ts` (61 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation, token-security parsing + top-10 share + stablecoin exemption + RPC error reasons that never leak raw upstream text).
 - API smoke test: `node scripts/smoke.mjs http://localhost:3000` (56 checks against
   live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare, name search, reconciliation, both-sided breakeven, friendly compare errors, per-number provenance, freshness stamp, token security; 55 of 56 run live — the repeat-backtest cached-trace check is local-only).
 - Browser verification: `node scripts/verify-browser-r2.mjs` (Playwright — full user flow

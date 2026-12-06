@@ -94,6 +94,19 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /**
+ * Short, user-facing reason for an RPC failure. Raw upstream error text is
+ * never surfaced: it can contain long encoded blobs and is unreadable in
+ * the UI (QC Round 1, F9 — no raw upstream errors anywhere in the UI).
+ * Exported for tests.
+ */
+export function shortRpcReason(e: unknown): string {
+  const raw = e instanceof Error ? e.message : 'RPC request failed';
+  if (raw.includes('429')) return 'public RPC rate-limited this call — retry in a bit';
+  if (raw.includes('fetch failed')) return 'request failed — the public RPC may be rate-limiting this call';
+  return 'request failed — try again';
+}
+
+/**
  * Fetch the token-security signal for one mint. Server-side only.
  * 1 mint fetch + 1 largest-accounts fetch, cached ~5 min per mint.
  * Never throws for a bad mint / RPC failure — returns nulls with a reason.
@@ -117,10 +130,9 @@ async function fetchTokenSecurity(mint: string): Promise<TokenSecurityOutcome> {
   try {
     mintAccount = await withTimeout(fetchMint(rpc, address(mint)), FETCH_TIMEOUT_MS, 'Solana RPC mint fetch');
   } catch (e) {
-    const reason = e instanceof Error ? e.message : 'RPC request failed';
     // Token-2022 mints do not decode as SPL Token mints — that is a data
     // limitation, not a verdict on the token.
-    return { security: null, error: `token data unavailable (${reason.slice(0, 120)})` };
+    return { security: null, error: `token data unavailable (${shortRpcReason(e)})` };
   }
   const fetchedAt = new Date().toISOString();
   const { mintAuthority, freezeAuthority, supply, decimals } = mintAccount.data;
@@ -142,16 +154,7 @@ async function fetchTokenSecurity(mint: string): Promise<TokenSecurityOutcome> {
     top10 = top10SharePct(uiAmounts, supply, decimals);
     if (top10 == null) top10Error = 'supply is zero or unknown';
   } catch (e) {
-    const raw = e instanceof Error ? e.message : 'RPC request failed';
-    // The public RPC rate-limits getTokenLargestAccounts from shared IPs
-    // (verified: HTTP 429 from this egress IP, 6 Dec 2026) — say so plainly
-    // instead of surfacing the raw transport error.
-    const reason = raw.includes('429')
-      ? 'public RPC rate-limited this call — retry in a bit'
-      : raw.includes('fetch failed')
-        ? 'request failed — the public RPC may be rate-limiting this call'
-        : raw.slice(0, 120);
-    top10Error = `holder data unavailable (${reason})`;
+    top10Error = `holder data unavailable (${shortRpcReason(e)})`;
   }
 
   return {

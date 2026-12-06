@@ -17,7 +17,7 @@ import {
   type Candle,
 } from '../src/lib/lp-math';
 import { mapPool } from '../src/lib/coingecko';
-import { authorityState, top10SharePct, isStablecoinSymbol } from '../src/lib/token-security';
+import { authorityState, top10SharePct, isStablecoinSymbol, shortRpcReason } from '../src/lib/token-security';
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = '') {
@@ -228,6 +228,13 @@ console.log('Token security (F7): mint authority, top-10 share, stablecoin exemp
   check('isStablecoinSymbol usdc (case-insensitive)', isStablecoinSymbol('usdc') === true);
   check('isStablecoinSymbol SOL is not a stablecoin', isStablecoinSymbol('SOL') === false);
   check('isStablecoinSymbol null is not a stablecoin', isStablecoinSymbol(null) === false);
+  // Error reasons never leak raw upstream text into the UI (F9): a 429 is
+  // named, a transport failure is named, anything else gets a short generic
+  // reason — never the raw blob.
+  check('shortRpcReason 429 -> rate-limited', shortRpcReason(new Error('HTTP error (429): Too Many Requests')).includes('rate-limited'));
+  check('shortRpcReason fetch failed -> request failed', shortRpcReason(new Error('fetch failed')).includes('request failed'));
+  check('shortRpcReason unknown blob -> short generic reason', shortRpcReason(new Error('Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002')) === 'request failed — try again');
+  check('shortRpcReason never echoes the raw text', !shortRpcReason(new Error('Solana error #8100002; secret-blob-xyz')).includes('8100002'));
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} TEST(S) FAILED`);
