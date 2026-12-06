@@ -9,25 +9,28 @@ Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window
 
 ## Verification (6 Dec 2026)
 
-- Math unit tests: **61/61 pass** (`npx tsx scripts/test-math.ts` — CPMM/DLMM math,
+- Math unit tests: **68/68 pass** (`npx tsx scripts/test-math.ts` — CPMM/DLMM math,
   fee APR, APR quality flags, realised volatility, worst-case curve, both-sided
-  breakeven, net = fees + IL + HODL reconciliation, fee-% normalisation,
+  breakeven, below-grid breakeven interpolation, vol needs ≥2 returns,
+  net = fees + IL + HODL reconciliation, fee-% normalisation,
   token-security parsing + top-10 share + stablecoin exemption + RPC error
   reasons that never leak raw upstream text).
 - Local smoke: **56/56 pass** (`node scripts/smoke.mjs http://localhost:3000` —
   trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data
   trace, realised vol, same-pair compare, name search, reconciliation,
   both-sided breakeven, per-number provenance, freshness stamp, token security).
-- Browser verification: full user flow at **360 / 768 / 1280 / 1920px**, 0 console
-  errors, 0 page errors, 0 px horizontal overflow at every width
-  (`verify-2026-12-06-gapbuild/shoot.mjs` + screenshots).
+- Browser verification: full user flow at **360 / 768 / 1280 / 1920px** + dark mode,
+  0 console errors, 0 page errors, 0 px horizontal overflow at every width
+  (`verify-2026-12-06-round3/qc3-browser.mjs` + `qc3-followup.mjs` + screenshots).
 - Live smoke: **55/55 pass** against the deployed URL
   (`node scripts/smoke.mjs https://rangecheck-ipan12.vercel.app`, 6 Dec 2026
-  ~02:12 WIB, deployment `dpl_3BzfwjSUA7pHxigTJCQMAU7xm9uj`) — 55 is the live
+  ~09:50 WIB, deployment `dpl_tfNuwrZwHTEutfaRF1Azv9NX7C3Q`) — 55 is the live
   count because the repeat-backtest cached-trace check is local-only.
-- QC: Round 2 (6 Dec) was **not clean** — 3 LOW findings open (N1 breakeven ±5%
-  floor, N2 realised-vol zero/blank states, N3 chart min/max label overlap);
-  Round 3 re-verification pending before submit.
+- QC: Round 3 (6 Dec) was a **CLEAN PASS** — N1 breakeven below-grid interpolation,
+  N2 realised-vol n/a reasons, N3 chart label chips, and N4 fee-APR n/a reason
+  fixed and re-verified end to end (unit 68/68, local smoke 56/56, live smoke
+  55/55, browser flow 0 errors); F10 compare-row click verified live on the
+  exact non-list sibling; F12 screenshots re-shot from the upgraded app.
 
 ## What it does
 
@@ -119,25 +122,26 @@ env vars above, deploy).
 
 ## Screenshots
 
-![Home — trending Solana pools](public/screenshots/01-home.png)
+![Home — established Solana pools](public/screenshots/01-home.png)
 
-![Backtest result with risk panel](public/screenshots/02-backtest.png)
+![Backtest result with risk panel first](public/screenshots/02-backtest.png)
 
-Screenshots taken from the local production build during verification
-(`verify-2026-12-05/`), 5 Dec 2026. The pool shown (P=NIS / SOL) is a live
-trending pool — its +9,984% fee APR is a 24h snapshot on a $69k TVL pool, which
-is exactly why the risk panel sits next to it.
+Screenshots taken from the live upgraded app during verification
+(`verify-2026-12-06-round3/`), 6 Dec 2026. The pool shown (Orca SOL / USDC)
+is an established pool — its +1,225% fee APR is a 24h snapshot on a $13.8M TVL
+pool, flagged `spike`, which is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (61 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation, token-security parsing + top-10 share + stablecoin exemption + RPC error reasons that never leak raw upstream text).
+- Math unit tests: `npx tsx scripts/test-math.ts` (68 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, below-grid breakeven interpolation, vol needs ≥2 returns, net = fees + IL + HODL reconciliation identity, fee-% normalisation, token-security parsing + top-10 share + stablecoin exemption + RPC error reasons that never leak raw upstream text).
 - API smoke test: `node scripts/smoke.mjs http://localhost:3000` (56 checks against
   live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare, name search, reconciliation, both-sided breakeven, friendly compare errors, per-number provenance, freshness stamp, token security; 55 of 56 run live — the repeat-backtest cached-trace check is local-only).
-- Browser verification: `node scripts/verify-browser-r2.mjs` (Playwright — full user flow
-  incl. name search, compare-row click, repeat-backtest cached trace, 19 checks,
-  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-gap/`);
-  plus the 6 Dec UI pass at 360 / 768 / 1280 / 1920px (`node verify-2026-12-06-gapbuild/shoot.mjs`,
-  0 console errors, 0 page errors, 0 px horizontal overflow at every width; screenshots + notes in `verify-2026-12-06-gapbuild/`).
+- Browser verification: `node verify-2026-12-06-round3/qc3-browser.mjs` + `qc3-followup.mjs` (Playwright — full user flow
+  incl. name search, gibberish search, compare-row click incl. the exact
+  non-list sibling repro, repeat-backtest cached trace, 0 console errors,
+  0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-round3/`);
+  plus the UI pass at 360 / 768 / 1280 / 1920px + dark mode in the same scripts
+  (0 console errors, 0 page errors, 0 px horizontal overflow at every width).
 
 ## Attribution
 
