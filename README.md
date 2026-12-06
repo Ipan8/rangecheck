@@ -68,12 +68,14 @@ Data is attributed wherever shown ("Powered by CoinGecko API").
 - **CPMM (Raydium AMM / full-range):** classic IL, `IL(r) = 2√r/(1+r) − 1`.
 - **DLMM (Meteora):** bin model — position starts ~100% in quote spread over N bins below
   entry; bins convert quote→base as price crosses them; **fees accrue only while the
-  price is inside the range**, at the pool's realised fee rate (volume × fee% × position
-  share of TVL).
+  price is inside the range**, at the pool's fee rate (reported when available,
+  otherwise the DEX default — flagged in-app) × volume × position share of TVL.
 - **HODL benchmark:** the same entry capital held 50/50 without rebalancing.
-- **Approximations, shown in-app:** pool fee % is `null` on some pools → DEX default fee
-  is used and flagged as an assumption; OHLCV volume is pool volume, not fee volume;
-  the backtest steps once per daily candle (intraday range exits are not modelled).
+- **Approximations, shown in-app:** pool fee % is `null` on every pool observed live
+  so far (25/25) → the DEX default fee is used and flagged as an assumption; OHLCV
+  volume is pool volume, not fee volume; the backtest steps once per candle (daily,
+  or hourly for pools with less than 7 days of daily history — intraday range exits
+  are not modelled).
 
 ## Setup
 
@@ -106,10 +108,11 @@ is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (34 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, breakeven).
-- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (43 checks against
-  live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare).
-- Browser verification: `node scripts/verify-browser.mjs` (Playwright — full user flow,
+- Math unit tests: `npx tsx scripts/test-math.ts` (47 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation).
+- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (50 checks against
+  live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare, name search, reconciliation, both-sided breakeven, friendly compare errors; 49 of 50 run live — the repeat-backtest cached-trace check is local-only).
+- Browser verification: `node scripts/verify-browser-r2.mjs` (Playwright — full user flow
+  incl. name search, compare-row click, repeat-backtest cached trace, 19 checks,
   0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-gap/`).
 
 ## Attribution

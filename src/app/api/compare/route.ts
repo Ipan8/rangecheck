@@ -7,10 +7,18 @@ import { backtest, type PlanInput } from '@/lib/lp-math';
  *   &binsAbove=10&binStepBps=25&days=30
  * Runs the SAME hypothetical plan across the selected pool's pair (top pools
  * for the same base+quote, ranked by TVL) and ranks them by backtested net.
- * The selected pool is always included. OHLCV fetches run in parallel —
- * each pool is a different URL, so there is no cache race (unlike fetching
- * the same URL twice). One pool failing never fails the whole comparison.
+ * The selected pool is always included. Sibling OHLCV fetches start
+ * staggered (1.5 s apart) so one burst does not 429 the whole table on the
+ * keyless tier. One pool failing never fails the whole comparison — a row
+ * carries a short friendly error, never a raw upstream error string.
  */
+function friendlyRowError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : 'Backtest failed';
+  if (msg.includes('429')) return 'CoinGecko rate limit — retry in a few seconds';
+  if (msg.includes('404')) return 'Pool data unavailable';
+  return 'Backtest failed for this pool';
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const address = searchParams.get('address')?.trim();
@@ -32,7 +40,10 @@ export async function GET(req: Request) {
     const pools = [selected, ...siblings];
 
     const rows = await Promise.all(
-      pools.map(async (pool) => {
+      pools.map(async (pool, i) => {
+        // Stagger starts: 5 parallel OHLCV bursts 429 most rows at once on
+        // the keyless tier. 1.5 s apart keeps the table fast but polite.
+        if (i > 0) await new Promise((r) => setTimeout(r, i * 1500));
         const base = {
           address: pool.address,
           name: pool.name,
@@ -79,7 +90,8 @@ export async function GET(req: Request) {
             breakevenDay: r.breakevenDay,
           };
         } catch (e) {
-          return { ...base, error: e instanceof Error ? e.message : 'Backtest failed' };
+          console.error(`compare row ${pool.address} failed:`, e instanceof Error ? e.message : e);
+          return { ...base, error: friendlyRowError(e) };
         }
       }),
     );

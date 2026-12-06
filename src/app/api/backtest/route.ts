@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { getPool, getPoolOhlcv, dataSource } from '@/lib/coingecko';
+import { getPool, getPoolOhlcv, dataSource, wasCached } from '@/lib/coingecko';
 import {
   backtest,
   feeApr,
   realizedVolAnnualized,
   worstCaseCurve,
-  breakevenMovePct,
+  breakevenMovesPct,
   type PlanInput,
 } from '@/lib/lp-math';
 
@@ -29,27 +29,32 @@ export async function GET(req: Request) {
 
   try {
     // Data trace: every real API call this request made, with its measured
-    // duration. Shown in the UI so a judge can see the CoinGecko data at
-    // work. Only real calls are listed — never a fabricated row.
+    // duration — or "cached" when the server cache served it. A cached row
+    // is labelled as cached, never presented as a fresh live call. Only
+    // calls this request actually made are listed — never a fabricated row.
     const trace: { endpoint: string; status: number; detail: string }[] = [];
-    const timed = async <T>(endpoint: string, fn: () => Promise<T>): Promise<T> => {
+    const timed = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
       const t0 = Date.now();
       const out = await fn();
-      trace.push({ endpoint, status: 200, detail: `${Date.now() - t0} ms` });
+      const cached = wasCached(path);
+      trace.push({ endpoint: `GET ${path}`, status: 200, detail: cached ? 'cached' : `${Date.now() - t0} ms` });
       return out;
     };
-    const pool = await timed(`GET /networks/solana/pools/${address}`, () => getPool(address));
+    // timed() takes the FULL request path (including query string) so
+    // wasCached() looks up the exact cache key — otherwise a cached pool
+    // fetch would be mislabelled with a "0 ms" live duration.
+    const pool = await timed(`/networks/solana/pools/${address}?include=base_token,quote_token,dex`, () => getPool(address));
     // Daily candles first; brand-new trending pools often have <7 days of
     // history, so fall back to hourly candles (same OHLCV endpoint) rather
     // than failing the backtest.
     let candles = await timed(
-      `GET /networks/solana/pools/${address}/ohlcv/day?aggregate=1&limit=${days + 1}`,
+      `/networks/solana/pools/${address}/ohlcv/day?aggregate=1&limit=${days + 1}`,
       () => getPoolOhlcv(address, 'day', 1, days + 1),
     );
     let timeframeUsed: 'day' | 'hour' = 'day';
     if (candles.length < 7) {
       const hourly = await timed(
-        `GET /networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`,
+        `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`,
         () => getPoolOhlcv(address, 'hour', 1, Math.min(days * 24, 1000)),
       );
       if (hourly.length > candles.length) {
@@ -73,7 +78,7 @@ export async function GET(req: Request) {
         timeframeUsed === 'hour'
           ? candles
           : await timed(
-              `GET /networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`,
+              `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`,
               () => getPoolOhlcv(address, 'hour', 1, 25),
             );
       realizedVolAnnualizedPct = realizedVolAnnualized(hourlyCloses, 24 * 365);
@@ -92,7 +97,7 @@ export async function GET(req: Request) {
     const result = backtest(plan, candles, pool.dexId);
     const apr = pool.volume24hUsd != null ? feeApr(pool.volume24hUsd, result.feePctUsed, pool.tvlUsd ?? 0) : null;
     const worst = worstCaseCurve(plan, [-50, -25, -10, 10, 25, 50, 100]);
-    const breakevenMove = breakevenMovePct(plan, result.feeIncomePct);
+    const breakevenMoves = breakevenMovesPct(plan, result.feeIncomePct);
 
     return NextResponse.json({
       source: dataSource(),
@@ -123,7 +128,7 @@ export async function GET(req: Request) {
       feeApr24h: apr,
       backtest: result,
       worstCase: worst,
-      breakevenMovePct: breakevenMove,
+      breakevenMoves,
       disclaimer:
         'Backtest on past data. Past performance does not predict future returns. Fee estimate assumes volume and fee share stay at the levels in the data window.',
     });

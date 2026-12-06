@@ -1,0 +1,83 @@
+# Arcanum teardown — competitor analysis for RangeCheck (Long Tail #990)
+**Date:** 6 Dec 2026 ~06:15 WIB · **Author:** Suneo (read-only research, no sign-in, no money, no contact)
+**Target:** "Arcanum LP & Execution Desk" by Raalyn (@Renerz_iq) — same track as us (Trading & Financial Markets).
+**Sources:** X post 4 Dec 2026 02:59 UTC (100 likes) · repo https://github.com/LarynaB/arcanum-lp-desk (main, tree SHA b52e6323) · live app https://arcanumfleet.tech/lpdesk · demo video https://youtu.be/S5fWwL0WcTg (title verified: "ArcanumFleet Long Tail: Trading & Financial Markets with Coingecko Data"; duration not exposed by fetch).
+
+## What Arcanum actually is (from its own code)
+
+A Python FastAPI backend (`server.py`, 212 lines) serving a single static page (`index.html`, 66 KB) plus JSON APIs. Two Python modules hold all the logic: `desk_engine.py` (615 lines — screening, OHLCV/vol, enrichment) and `lp_backtest.py` (691 lines — backtest + same-pair comparison). No tests, no CI, no test files anywhere in the repo. MIT license.
+
+### LP planner depth — the core claim, and its limits
+- **Math is full-range constant-product ONLY, for every pool type.** `lp_backtest.py:10-16` states the method plainly; `il_fraction` (L115-123) is the classic `2√r/(1+r) − 1`. The assumptions list (L63-77) admits: *"In concentrated pools (CLMM, Whirlpool, DLMM) the average fee yield per dollar of TVL is earned by positions near the current price, so a full-range position would earn less than shown, and a tight range could earn more but lose more to IL."* There is **no DLMM bin model, no range input, no bin selection** — the planner inputs on the live page are only deposit size, fee tier, and hold horizon. A Meteora DLMM position (where most real Solana LP money sits) is modelled as if it were a 2020 Uniswap-v2 full-range position.
+- **Windows are 7 and 30 days only** (`WINDOWS = (7, 30)`, `lp_backtest.py:52`). No user-chosen horizon beyond picking which of the two windows to look at; no 90-day view.
+- **Fees are a guess, and the guess drives the ranking.** CoinGecko returns no per-pool fee, so `auto_fee_bps` (L87-111) assumes by pool size: stable 0.01%, Raydium/PumpSwap flat 0.25%, deep pools ≥$5M 0.04%, mid ≥$500k 0.25%, small pools 1.00%. The same-pair comparison note (L679-681) is honest about the consequence: *"IL is nearly identical across pools of one pair, so the ranking is driven by assumed fee x volume per dollar of liquidity."* A small pool's assumed 1.00% fee vs a deep pool's 0.04% can flip the "best pool" ranking on the assumption, not on data. RangeCheck, by contrast, reads the pool's real `pool_fee_percentage` from the API when present (`src/lib/coingecko.ts:140-160`) and only falls back to a DEX default, flagged as an assumption.
+- **Risk analysis is one point, not a curve.** The live page shows "IL at ±25% Move" — a single scenario. There is no worst-case curve across price moves, no breakeven price move, no max drawdown, no % time in range, no first-breakeven day. (Their "IL curve" is the daily fees-vs-IL series chart, not a scenario curve.) The track lens is *"are the numbers right, and is the risk handled?"* — Arcanum handles risk with one ±25% number and APR-quality flags.
+- **APR quality flags are genuinely good** (`apr_quality`, L276-305): LIMITED_HISTORY (<14 days), SPIKE_DRIVEN (7d vs 30d APR >3x apart, or one day >40% of 30d volume), HIGH_TURNOVER (avg vol/liq >5). Honest, in the same spirit as our risk panel.
+
+### Swap Execution & Slippage Guard — a rule of thumb, not execution
+- The "Safe 1% Max Clip" is one static formula (`desk_engine.py:181-183`): `safe_clip_1pct = liquidity_usd × 0.005`, from the CPMM approximation that ~1% price impact occurs near a trade of 0.5% of reserve. There is **no slippage simulation, no route, no quote, no swap** — nothing executes. For DLMM/CLMM pools the impact curve differs and is not modelled. The "Est. Price Impact" on the page is the same CPMM estimate applied to the user's clip size. It is a sensible sizing guardrail (even @solana_daily said so in reply), but it is not an execution desk.
+- The `decisions.jsonl` export is a client-side download of the user's own click/decision log. Real, but it logs decisions the user made in the UI — it is not an auditable record of executed trades.
+
+### Screening — the genuinely broad part
+- **c1 Megafilter** (`desk_engine.py:279`): Analyst-exclusive `/onchain/pools/megafilter?networks=solana&reserve_in_usd_min=50000&h24_volume_usd_min=50000`, top 18 by 24h volume. A better pool screen than raw trending (liquidity + volume floors). Requires the Pro key.
+- **c2 xStocks RWA lane** (L321): `/coins/markets?category=xstocks-ecosystem`, top 8 by volume (NVDAx, TSLAx, etc.). Real second lane.
+- **c3+ enrichment, top 4 pools only** (L379-446): token security (`/tokens/{mint}/info` — GT Score, mint/freeze authority, holders count) and smart money (`/tokens/{mint}/top_traders` — top 3 by realized PnL, HOLDING/EXITED). Genuinely useful, and RangeCheck has no equivalent.
+- **6-window momentum** (L159-167) is **buy-ratio, not price momentum**: `buys/(buys+sells)` per window (m5/m15/m30/h1/h6/h24), with no minimum-transaction threshold — a window with 2 buys and 0 sells reads as 100% momentum. Noisy on thin pools.
+- **Weighted score card** (weights shown on live page: LP Yield 30, Liquidity Depth 30, Buy Pressure 25, Activity Flow 15; Buy ≥70, Watch ≥40). The scoring formula lives in `index.html` JS, which could not be read as source (see §Gaps, note G8) — the weights are the only verifiable part.
+- **24h realized volatility** (L550-566): annualized hourly log-return vol, `sqrt(var) × sqrt(24×365)` — standard and correct. RangeCheck does not surface a realized-vol number.
+
+### Verifiable CoinGecko API Call Trace (c1–c3) — real, with one blemish
+- c1 (megafilter), c2 (xStocks), c3 (24h hourly OHLCV) each render path, HTTP status, latency, and a raw JSON sample. Real and well-presented — arguably the best-presented "CoinGecko data at work" evidence of any entry seen so far. RangeCheck's data provenance is equally real (smoke-verified) but far less visible in the UI (footer source note only).
+- Blemish: the same-pair comparison appends a **fabricated trace row** c10 (`lp_backtest.py:665-669`): `status: 200, latency_ms: 0` for "one call per compared pool" — a summary row dressed as a call. Small, but it is exactly the kind of thing a judge re-reading the trace would notice.
+
+### Solana integration — data-only
+- README "How Solana Is Used" (L62-68): pool depth, volume/liquidity, backtested fee APR, CPMM price-impact sizing, xStocks, `decisions.jsonl` export. **No wallet connect, no on-chain read, no signed transaction, no program.** The judging criterion "Solana integration" is met only through CoinGecko's Solana onchain dataset. RangeCheck connects a wallet (Wallet Standard, @solana/kit 8), reads SPL balances on-chain, and signs a real devnet memo transaction recording the plan — verifiable on Explorer.
+
+### Key-gating — the biggest structural gap
+- `server.py:63-71` defines `MISSING_KEY`; **every API route returns 503 `missing_api_key` without a key** (L153-197), and the page shows a red "No CoinGecko API key found" banner (L101-109). There is **no keyless path anywhere** — `PRO_API_ROOT = https://pro-api.coingecko.com/api/v3` (`desk_engine.py:31`) is the only data source. A judge cloning the repo from the README without an Analyst key gets a dead app. RangeCheck works fully keyless via the GeckoTerminal dataset (verified live 5 Dec) and only deepens history with a key.
+- **Live app backend not reachable (verified 6 Dec ~06:10 WIB):** `GET https://arcanumfleet.tech/api/health` → HTTP 404, and `GET https://arcanumfleet.tech/lpdesk/api/health` → HTTP 404. The FastAPI backend from `server.py` is not exposed at either the site root or the `/lpdesk` subpath. The deployed page serves the static shell (text fetch shows "Loading Solana Megafilter pools…" placeholders), but **whether live data loads in a real browser could not be verified** — the only public evidence the app runs with live data is the demo video and the repo screenshots. (A text fetch cannot run the page JS, so this is "unverified", not "proven broken" — but a judge's first click is the live link, and the API behind it 404s from outside.)
+
+## Overlap map (RangeCheck vs Arcanum)
+
+| Feature | RangeCheck | Arcanum | Verdict |
+|---|---|---|---|
+| LP planner (pick pool, set position) | size + DLMM bins below/above + horizon 7–180d | deposit + fee tier + horizon picker, **no range/bin input** | RangeCheck deeper |
+| Backtest engine | DLMM bin model (fees only in-range, bins convert) + CPMM; daily stepping over real OHLCV; max DD, % time in range, first breakeven day | Full-range CPMM only, 7d/30d windows, daily closes; no DD, no time-in-range, no breakeven day | RangeCheck deeper |
+| IL analysis | Worst-case curve ±10/25/50/100% + breakeven price move (`worstCaseCurve`, `breakevenMovePct`) | Single "IL at ±25% Move" + daily IL series chart | RangeCheck deeper |
+| Fee rate | Real `pool_fee_percentage` when API provides it, flagged fallback | Heuristic by pool size (0.04/0.25/1.00%), drives ranking | RangeCheck deeper |
+| Same-pair comparison | Top pools same pair: realised fee APR, IL, net, max DD, % in range, breakeven days | Top 6 by liquidity, backtested net 7d/30d, ranked by net; exact-mint matching (anti-spoof) | Roughly equal; Arcanum's ranking is assumption-driven |
+| Pool screening | Trending pools + established-pools list (majors, TVL≥100k, 30d old) | Megafilter (≥$50k liq+vol) + xStocks lane + security + smart money + 6w momentum + weighted score | **Arcanum broader** |
+| Realized volatility | Not surfaced as a number | 24h range % + annualized hourly log-return vol | Arcanum has it |
+| APR spike flags | Risk panel flags volume-spike APRs (README: +9,984% example next to risk panel) | `apr_quality`: SPIKE_DRIVEN / HIGH_TURNOVER / LIMITED_HISTORY | Roughly equal |
+| API call trace | Server-side proxy + cache; source noted in footer; not shown per-call in UI | Per-call trace UI: path, status, latency, raw JSON sample (c1–c3; c10 fabricated) | **Arcanum better presented** |
+| Solana integration | Wallet connect + SPL balance read + signed devnet memo tx (Explorer-verifiable) | Data-only (no wallet, no tx, no on-chain read) | RangeCheck deeper |
+| Works without API key | Yes — keyless GeckoTerminal path, full app | No — 503 + red banner without Analyst key | RangeCheck deeper |
+| Live deploy (public, verified) | https://rangecheck-ipan12.vercel.app — HTTP 200 both aliases, live smoke 32/32 PASS (6 Dec 05:47 WIB); verify-result.json 34 passed / 0 failed | https://arcanumfleet.tech/lpdesk serves shell; `/api/health` 404 (root + /lpdesk subpath); live data load unverified | RangeCheck verified |
+| Tests | Math 26/26, live smoke 32/32, Playwright 10/10, QC Round 1 clean, shadow judge ~78% | **Zero tests in repo** (no test files, no CI) | RangeCheck deeper |
+| Execution guard | None | Safe 1% Max Clip (static CPMM rule of thumb) + decision log export | Arcanum has it (thin) |
+| Telegram | None | Preview only — renders the message text, "nothing is sent from this browser page"; zero Telegram code in server.py | Arcanum has a mock; not a working integration |
+
+## Gaps in Arcanum we can exploit
+
+- **G1 — No real range planning (the big one).** The "LP planner" never asks for a range. Every concentrated-liquidity pool (Meteora DLMM, Orca Whirlpool) is approximated as full-range CPMM — their own code admits a full-range position "would earn less than shown". RangeCheck simulates the actual DLMM bins: fees accrue only in-range, bins convert as price crosses them. Evidence: `lp_backtest.py:10-16,63-66`; live page inputs are deposit/fee/horizon only.
+- **G2 — The ranking is driven by a guessed fee.** Same-pair ranking is decided by `auto_fee_bps` (pool-size heuristic), per their own note (`lp_backtest.py:679-681`). A small pool's assumed 1.00% vs a deep pool's 0.04% can crown the wrong "best pool". RangeCheck uses each pool's real reported fee rate where the API provides it. Evidence: `lp_backtest.py:87-111,679-681` vs `src/lib/coingecko.ts:140-160`.
+- **G3 — A judge cannot run it without a paid key, and the live backend is unreachable.** No keyless path (`server.py:63-71,153-197` — 503 + banner); live `/api/health` 404s at root and `/lpdesk` subpath (checked 6 Dec ~06:10 WIB). RangeCheck runs keyless, is live at a public URL, and passes a 32-check live smoke test. A judge's first click on our link works; theirs is unverified.
+- **G4 — Risk is one number, not a curve.** "IL at ±25% Move" is the whole scenario analysis; no worst-case curve, no breakeven move, no drawdown, no time-in-range. The track lens is "is the risk handled?" — we show the loss scenarios before any profit number. Evidence: live page shell; `lp_backtest.py` has no worst-case/breakeven function (RangeCheck: `worstCaseCurve` + `breakevenMovePct`, `src/lib/lp-math.ts:253-273`).
+- **G5 — No real Solana integration.** No wallet, no signed transaction, no on-chain read — "Solana" in Arcanum is only the dataset. Our devnet memo tx is a signed, Explorer-verifiable transaction. Evidence: README "How Solana Is Used" (`README.md:62-68`); `server.py` has no Solana code at all.
+- **G6 — The "execution desk" doesn't execute, and the Telegram bot doesn't send.** Safe Clip is a static `liquidity × 0.005` rule; the Telegram feature is a rendered preview with zero Telegram code anywhere in the repo and UI text stating nothing is sent. Evidence: `desk_engine.py:181-183`; live shell L55-57; no Telegram references in `server.py`/`requirements.txt`.
+- **G7 — Zero tests; one fabricated trace row.** No test files or CI in the repo; the c10 trace entry is a summary row with hardcoded `status: 200, latency_ms: 0` (`lp_backtest.py:665-669`). Our entry ships 26/26 math tests + 32/32 live smoke + Playwright 10/10 + a clean QC pass.
+- **G8 — Open question from @solana_daily, unanswered in the visible thread:** "How does the IL curve hold up on xStocks pairs in thin hours?" (4 Dec reply to the announcement). Thin xStocks pools are exactly where Arcanum's full-range math + buy-ratio momentum are weakest — and the question was never visibly answered. Do not claim they never answered anywhere; only that no answer appears in the fetched thread.
+- **G9 — What Arcanum does better (honest):** breadth of screening (megafilter + xStocks + security + smart money + momentum + score card), the per-call API trace UI, and the 24h realized-vol number. Our video/submission should not pretend these don't exist — it should frame them as screening (finding a pool) vs our planning (deciding a position in it), and surface our own data provenance more visibly (per-call trace panel is a cheap, high-value addition if time allows before 16 Dec).
+
+## Positioning lines for OUR demo video + submission (exploit G1–G5)
+
+1. **(strongest)** "RangeCheck doesn't guess your range — it backtests the exact DLMM position you plan, on real price history, with the pool's reported fee rate when the pool reports one (otherwise the DEX default, flagged as assumed), and shows you the worst case before any profit number."
+2. "Most LP tools model every pool as if it were full-range. Ours simulates the actual Meteora bins — fees only while the price is inside your range, because that is where concentrated liquidity lives or dies."
+3. "Same pair, six pools, one ranking — ours is driven by each pool's backtested net, not by a fee tier guessed from pool size."
+4. "No key, no setup, no dead end: the live app runs on the public CoinGecko dataset and passes a 32-check live smoke test — a judge can open it and use it in thirty seconds."
+5. "Risk first, by design: worst-case impermanent loss at ±10% to ±100% and the exact price move where fees stop covering it — before any APY appears on screen."
+
+## Notes / limits of this teardown
+- `index.html` JS source could not be read: the GitHub blob API returned 403 (rate-limited for unauthenticated access) and the page renderer strips `<script>` content. The weighted-score formula, the exact IL-curve rendering, and the price-impact formula are therefore cited from the live page's visible text only, not from source. Everything else above is from source files with line numbers.
+- Live-app API checks were text fetches only (no live browser): `/api/health` 404 at root and `/lpdesk` subpath, checked 6 Dec ~06:10 WIB. The deployed page's JS-driven data loading could not be observed from a text fetch; the claim is "unverified", not "proven broken".
+- Demo video duration could not be read from the YouTube page fetch (title only).

@@ -12,8 +12,11 @@ import {
   realizedVolAnnualized,
   worstCaseCurve,
   breakevenMovePct,
+  breakevenMovesPct,
+  resolveFeePct,
   type Candle,
 } from '../src/lib/lp-math';
+import { mapPool } from '../src/lib/coingecko';
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = '') {
@@ -145,6 +148,67 @@ check('feeApr null on zero TVL', feeApr(1_000_000, 0.0025, 0) === null);
     2.5,
   );
   check('breakeven move exists for 2.5% fees', be !== null, `got ${be}`);
+}
+
+console.log('Reconciliation identity + both-sided breakeven (QC Round 1: F2, F8):');
+{
+  // Rising price, DLMM narrow range — the QC example shape (net negative
+  // while fees are positive). Identity must hold EXACTLY by construction:
+  // net = fees + IL + HODL return, all vs entry capital.
+  const rising: Candle[] = [];
+  for (let i = 0; i < 30; i++) {
+    const price = 100 * Math.pow(1.01, i);
+    rising.push({ t: 1700000000 + i * 86400, open: price, high: price, low: price, close: price, volume: 1_000_000 });
+  }
+  const r = backtest(
+    { kind: 'dlmm', sizeUsd: 1000, binsBelow: 20, binsAbove: 10, binStepBps: 25, feePct: 0.0025, tvlUsd: 1_000_000 },
+    rising,
+    'meteora',
+  );
+  const sum = r.feeIncomePct + r.ilPct + r.hodlReturnPct;
+  check('net = fees + IL + HODL return (DLMM rising)', approx(r.netPct, sum, 1e-9), `net ${r.netPct} vs sum ${sum}`);
+  check('hodlReturnPct positive on rising price', r.hodlReturnPct > 0, `got ${r.hodlReturnPct}`);
+  const r2 = backtest(
+    { kind: 'cpmm', sizeUsd: 1000, binsBelow: 20, binsAbove: 10, binStepBps: 25, feePct: null, tvlUsd: 1_000_000 },
+    rising,
+    'raydium',
+  );
+  check('net = fees + IL + HODL return (CPMM rising)', approx(r2.netPct, r2.feeIncomePct + r2.ilPct + r2.hodlReturnPct, 1e-9));
+  // Both-sided breakeven: DLMM, fees 9.09% — up crosses near +18%, down near -22%.
+  const moves = breakevenMovesPct(
+    { kind: 'dlmm', sizeUsd: 1000, binsBelow: 20, binsAbove: 10, binStepBps: 25, feePct: 0.0025, tvlUsd: 1_000_000 },
+    9.09,
+  );
+  check('breakeven up side exists', moves.up != null, `got ${moves.up}`);
+  check('breakeven down side exists', moves.down != null, `got ${moves.down}`);
+  check('breakeven up ≈ +18%', moves.up != null && moves.up > 15 && moves.up < 20, `got ${moves.up}`);
+  check('breakeven down ≈ -22%', moves.down != null && moves.down < -20 && moves.down > -25, `got ${moves.down}`);
+  check('breakevenMovePct returns the tighter side', breakevenMovePct(
+    { kind: 'dlmm', sizeUsd: 1000, binsBelow: 20, binsAbove: 10, binStepBps: 25, feePct: 0.0025, tvlUsd: 1_000_000 },
+    9.09,
+  ) === moves.up);
+}
+
+console.log('Fee normalisation (QC Round 1: F13):');
+{
+  // pool_fee_percentage is PERCENT: "0.25" means 0.25% -> fraction 0.0025.
+  const base = {
+    id: 'solana_X', type: 'pool',
+    attributes: {
+      address: 'X', name: 'A / B', pool_fee_percentage: '0.25',
+      base_token_price_usd: '1', fdv_usd: null, market_cap_usd: null,
+      reserve_in_usd: '1000000', pool_created_at: null,
+      price_change_percentage: {}, volume_usd: {}, transactions: {},
+    },
+    relationships: { base_token: { data: { id: 'solana_A' } }, quote_token: { data: { id: 'solana_B' } }, dex: { data: { id: 'orca' } } },
+  };
+  const p = mapPool(base as never, []);
+  check('mapPool "0.25" percent -> 0.0025 fraction', p.feePct === 0.0025, `got ${p.feePct}`);
+  const pNull = mapPool({ ...base, attributes: { ...base.attributes, pool_fee_percentage: null } } as never, []);
+  check('mapPool null fee stays null', pNull.feePct === null, `got ${pNull.feePct}`);
+  check('resolveFeePct trusts a real 0.25% fee', resolveFeePct(0.0025, 'orca').fee === 0.0025 && !resolveFeePct(0.0025, 'orca').assumed);
+  check('resolveFeePct rejects a mis-scaled 25% fee', resolveFeePct(0.25, 'orca').assumed && resolveFeePct(0.25, 'orca').fee === 0.003, `got ${JSON.stringify(resolveFeePct(0.25, 'orca'))}`);
+  check('resolveFeePct null -> orca default 0.30%', resolveFeePct(null, 'orca').fee === 0.003 && resolveFeePct(null, 'orca').assumed);
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} TEST(S) FAILED`);

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { aprQuality } from '@/lib/lp-math';
+import { aprQuality, resolveFeePct } from '@/lib/lp-math';
 import type { Holding } from '@/components/WalletPanel';
 
 // Wallet UI is client-only (Wallet Standard discovery reads browser state
@@ -59,6 +59,7 @@ interface BacktestResponse {
     feeIncomePct: number;
     ilUsd: number;
     ilPct: number;
+    hodlReturnPct: number;
     netUsd: number;
     netPct: number;
     maxDrawdownPct: number;
@@ -67,7 +68,7 @@ interface BacktestResponse {
     series: { t: number; valueUsd: number; feesUsd: number; netPct: number; hodlUsd: number; inRange: boolean; ilPct: number }[];
   };
   worstCase: { movePct: number; ilPct: number; inRange: boolean }[];
-  breakevenMovePct: number | null;
+  breakevenMoves: { up: number | null; down: number | null };
   disclaimer: string;
 }
 
@@ -100,11 +101,25 @@ const fmtUsd = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `$${n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 })}`;
 const fmtPct = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(d)}%`;
+// A drawdown is a loss magnitude — never show it with a "+" sign (F11).
+const fmtLoss = (n: number | null | undefined, d = 2) =>
+  n == null || !Number.isFinite(n) ? '—' : `${Math.abs(n).toFixed(d)}%`;
+// Upstream errors arrive as raw strings with JSON blobs and ref_ids —
+// never show those verbatim. Map to a short human sentence (F9).
+const friendlyError = (e: unknown): string => {
+  const msg = e instanceof Error ? e.message : 'Request failed';
+  if (msg.includes('429')) return 'CoinGecko rate limit — wait a few seconds and retry.';
+  if (msg.includes('404')) return 'No data found for that pool — it may be too new or delisted.';
+  const head = msg.split('{')[0].trim();
+  return head.length > 0 ? head.slice(0, 160) : 'Request failed — try again.';
+};
 const fmtDate = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function feeAprOf(p: Pool): number | null {
   if (p.volume24hUsd == null || p.tvlUsd == null || p.tvlUsd <= 0) return null;
-  const fee = p.feePct ?? 0.0025;
+  // One shared assumed-fee source with the backtest (resolveFeePct): the
+  // table APR and the result APR must be the same number for the same pool.
+  const fee = resolveFeePct(p.feePct, p.dexId).fee;
   return (p.volume24hUsd * 365 * fee) / p.tvlUsd;
 }
 
@@ -113,8 +128,8 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
   const H = 180;
   const pad = 8;
   const vals = series.map((s) => s.netPct);
-  // HODL benchmark as % vs entry size, so impermanent loss is visible:
-  // the gap between the two lines IS the IL.
+  // HODL benchmark as % vs entry size. The gap between the two lines is
+  // fees + IL (net minus HODL return) — NOT the IL alone.
   const hodlVals = series.map((s) => ((s.hodlUsd - sizeUsd) / sizeUsd) * 100);
   const min = Math.min(0, ...vals, ...hodlVals);
   const max = Math.max(0, ...vals, ...hodlVals);
@@ -127,7 +142,7 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL vs HODL over the backtest window">
-        <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="4 4" />
+        <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="2 3" />
         <polyline points={hodlPoints} fill="none" stroke="#888" strokeWidth="1.5" strokeDasharray="5 3" />
         <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
         <text x={pad} y={pad + 10} fontSize="11" fill="#888">
@@ -140,8 +155,8 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
       <p className="muted">
         <span style={{ color: '#1d4ed8' }}>— Your position (net)</span>
         {' · '}
-        <span>- - HODL the same capital (no LP)</span>. The gap between the lines is the
-        impermanent loss.
+        <span>- - HODL the same capital (no LP)</span>. The gap between the lines is
+        fees minus impermanent loss — the LP&apos;s edge over simply holding.
       </p>
     </div>
   );
@@ -236,7 +251,7 @@ export default function Home() {
         if (list.length === 0) setSearchError('No pools found for that input. Try a token mint, a pool address, or a token name.');
       }
     } catch (e) {
-      setSearchError(e instanceof Error ? e.message : 'Search failed');
+      setSearchError(friendlyError(e));
     } finally {
       setSearching(false);
     }
@@ -260,7 +275,7 @@ export default function Home() {
       if (d.error) throw new Error(d.error);
       setResult(d as BacktestResponse);
     } catch (e) {
-      setRunError(e instanceof Error ? e.message : 'Backtest failed');
+      setRunError(friendlyError(e));
     } finally {
       setRunning(false);
     }
@@ -285,7 +300,7 @@ export default function Home() {
       if (d.error) throw new Error(d.error);
       setCompare(d as CompareResponse);
     } catch (e) {
-      setCompareError(e instanceof Error ? e.message : 'Compare failed');
+      setCompareError(friendlyError(e));
     } finally {
       setComparing(false);
     }
@@ -387,8 +402,11 @@ export default function Home() {
           </div>
         )}
         <p className="muted">
-          * Fee APR = 24h volume × 365 × fee% ÷ TVL. It assumes volume and fee share stay at
-          today&apos;s level — they won&apos;t. Treat it as a snapshot, not a promise.
+          * Fee APR = 24h volume × 365 × fee% ÷ TVL. Fee% is the DEX default when
+          the pool reports none — every pool observed so far reports none, so
+          treat the APR as an estimate built on a default, not a reported rate.
+          It assumes volume and fee share stay at today&apos;s level — they won&apos;t.
+          Treat it as a snapshot, not a promise.
           A <span className="flag flag-high">high turnover</span> or{' '}
           <span className="flag flag-spike">spike</span> flag means 24h volume is many times
           the TVL, so the APR annualises one hot day — it is not a yield.
@@ -446,6 +464,11 @@ export default function Home() {
           </table>
           </div>
         )}
+        <p className="muted">
+          * Fee APR = 24h volume × 365 × fee% ÷ TVL. Fee% is the DEX default when
+          the pool reports none — every pool observed so far reports none, so
+          treat the APR as an estimate built on a default, not a reported rate.
+        </p>
       </section>
 
       {selected && (
@@ -549,7 +572,7 @@ export default function Home() {
                     <tr
                       key={r.address}
                       className={`clickable ${r.selected ? 'selected' : ''}`}
-                      onClick={() => {
+                      onClick={async () => {
                         const pool = pools.find((p) => p.address === r.address)
                           ?? trending.find((p) => p.address === r.address)
                           ?? established.find((p) => p.address === r.address);
@@ -557,6 +580,20 @@ export default function Home() {
                           setSelected(pool);
                           setResult(null);
                           setCompare(null);
+                          return;
+                        }
+                        // Sibling pools are not in the home lists — fetch the
+                        // pool by address instead of silently doing nothing.
+                        try {
+                          const d = await (await fetch(`/api/pools?address=${encodeURIComponent(r.address)}`)).json();
+                          if (d.error) throw new Error(d.error);
+                          if (d.pool) {
+                            setSelected(d.pool as Pool);
+                            setResult(null);
+                            setCompare(null);
+                          }
+                        } catch (e) {
+                          setCompareError(friendlyError(e));
                         }
                       }}
                     >
@@ -571,7 +608,7 @@ export default function Home() {
                       <td className={r.ilPct != null && r.ilPct < 0 ? 'bad' : ''}>
                         {r.ilPct != null ? fmtPct(r.ilPct) : '—'}
                       </td>
-                      <td>{r.maxDrawdownPct != null ? fmtPct(r.maxDrawdownPct) : '—'}</td>
+                      <td>{r.maxDrawdownPct != null ? fmtLoss(r.maxDrawdownPct) : '—'}</td>
                       <td>{r.timeInRangePct != null ? fmtPct(r.timeInRangePct, 0) : '—'}</td>
                       <td>{r.breakevenDay == null ? (r.error ? '—' : 'Never') : `Day ${r.breakevenDay}`}</td>
                     </tr>
@@ -610,14 +647,20 @@ export default function Home() {
             </table>
             </div>
             <p>
-              {result.breakevenMovePct != null ? (
+              {result.breakevenMoves.up == null && result.breakevenMoves.down == null ? (
+                <>Fees from this backtest cover impermanent loss for every price move up to ±200% in the model.</>
+              ) : (
                 <>
                   Fees from this backtest ({fmtPct(result.backtest.feeIncomePct)}) stop covering
                   impermanent loss if the price moves beyond{' '}
-                  <b>{fmtPct(result.breakevenMovePct, 0)}</b>.
+                  {result.breakevenMoves.up != null && result.breakevenMoves.down != null ? (
+                    <><b>{fmtPct(result.breakevenMoves.up, 0)}</b> up or <b>{fmtPct(result.breakevenMoves.down, 0)}</b> down</>
+                  ) : result.breakevenMoves.up != null ? (
+                    <><b>{fmtPct(result.breakevenMoves.up, 0)}</b> up</>
+                  ) : (
+                    <><b>{fmtPct(result.breakevenMoves.down, 0)}</b> down</>
+                  )}.
                 </>
-              ) : (
-                <>Fees from this backtest cover impermanent loss for every price move up to ±200% in the model.</>
               )}
             </p>
             <p>
@@ -650,7 +693,7 @@ export default function Home() {
             <div className="grid">
               <div className="stat">
                 <b className={result.backtest.netPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.netPct)}</b>
-                <span>Net ({fmtUsd(result.backtest.netUsd)})</span>
+                <span>Net vs entry capital ({fmtUsd(result.backtest.netUsd)})</span>
               </div>
               <div className="stat">
                 <b className="good">{fmtPct(result.backtest.feeIncomePct)}</b>
@@ -661,7 +704,11 @@ export default function Home() {
                 <span>Impermanent loss vs HODL ({fmtUsd(result.backtest.ilUsd)})</span>
               </div>
               <div className="stat">
-                <b>{fmtPct(result.backtest.maxDrawdownPct)}</b>
+                <b className={result.backtest.hodlReturnPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.hodlReturnPct)}</b>
+                <span>HODL return (same capital, no LP)</span>
+              </div>
+              <div className="stat">
+                <b>{fmtLoss(result.backtest.maxDrawdownPct)}</b>
                 <span>Max drawdown</span>
               </div>
               <div className="stat">
@@ -686,7 +733,11 @@ export default function Home() {
               </div>
             </div>
             <NetChart series={result.backtest.series} sizeUsd={result.plan.sizeUsd} />
-            <p className="muted">Net PnL (%) over the backtest window. Dashed line = breakeven.</p>
+            <p className="muted">
+              Net PnL (%) over the backtest window. Dotted grey line = breakeven (0%).
+              Dashed grey line = HODL. Net = fees + IL + HODL return — the four stats
+              above always add up.
+            </p>
           </section>
 
           <section className="card">
@@ -700,7 +751,7 @@ export default function Home() {
               </li>
               <li>Fee estimate = pool volume × fee% × (your position ÷ TVL), only while the price is inside the range (DLMM).</li>
               <li>HODL benchmark = the same entry capital held 50/50 in the two tokens, no rebalancing.</li>
-              <li>Backtest steps once per daily candle — intraday exits from the range are not modelled.</li>
+              <li>Backtest steps once per {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candle — intraday exits from the range are not modelled.</li>
               <li>{result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles used ({fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)}){result.timeframeUsed === 'hour' ? ' — hourly candles because this pool has less than 7 days of daily history.' : '.'}</li>
               <li>{result.disclaimer}</li>
             </ul>
@@ -709,8 +760,10 @@ export default function Home() {
           <section className="card">
             <h2>Data behind this result</h2>
             <p className="muted">
-              Every number above came from these live CoinGecko API calls (via the server
-              proxy — the key, if any, never reaches the browser). Source:{' '}
+              Every number above came from these CoinGecko API calls (via the server
+              proxy — the key, if any, never reaches the browser). Rows marked{' '}
+              <b>cached</b> were served from the server cache (≤5 min old) instead of
+              a fresh fetch. Source:{' '}
               {result.source === 'coingecko-pro' ? 'CoinGecko Pro API' : 'CoinGecko onchain (keyless)'}.
             </p>
             <div className="tablewrap">

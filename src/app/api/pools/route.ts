@@ -17,8 +17,16 @@ export async function GET(req: Request) {
       return NextResponse.json({ source: dataSource(), pools });
     }
     if (token) {
-      const pools = await getTokenTopPools(token);
-      return NextResponse.json({ source: dataSource(), pools });
+      // A token NAME/SYMBOL (e.g. "SOL") is not a mint address — the token
+      // endpoint 404s on it. Fall back to the search endpoint instead of
+      // failing: searching "SOL" must return SOL pools, not a 502.
+      try {
+        const pools = await getTokenTopPools(token);
+        return NextResponse.json({ source: dataSource(), pools });
+      } catch {
+        const pools = await searchPools(token);
+        return NextResponse.json({ source: dataSource(), pools });
+      }
     }
     if (query) {
       const pools = await searchPools(query);

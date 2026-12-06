@@ -63,12 +63,23 @@ export function dataSource(): 'coingecko-pro' | 'geckoterminal-keyless' {
 // ─── tiny in-memory cache (respects the keyless ~30 calls/min limit) ───────
 const cache = new Map<string, { at: number; data: unknown }>();
 const TTL_MS = 60_000; // 60s for pool data, 5 min for OHLCV (set per call)
+// Whether the most recent fetch of each URL was served from cache. The
+// backtest trace panel reads this so a cached row is labelled "cached",
+// never presented as a fresh live call.
+const fetchMeta = new Map<string, { cached: boolean }>();
+export function wasCached(path: string): boolean {
+  const { base } = config();
+  return fetchMeta.get(`${base}${path}`)?.cached ?? false;
+}
 
 async function getJSON<T>(path: string, ttlMs = TTL_MS): Promise<T> {
   const { base, headers } = config();
   const url = `${base}${path}`;
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.data as T;
+  if (hit && Date.now() - hit.at < ttlMs) {
+    fetchMeta.set(url, { cached: true });
+    return hit.data as T;
+  }
   // The VM's egress proxy is slow/flaky: 60s budget + retries on timeout.
   // The keyless tier is ~30 calls/min shared with everyone behind the same
   // egress IP, so a 429 is transient, not fatal: honour Retry-After (or
@@ -85,8 +96,8 @@ async function getJSON<T>(path: string, ttlMs = TTL_MS): Promise<T> {
         const body = await res.text().catch(() => '');
         const err = new Error(`CoinGecko API ${res.status} on ${path}: ${body.slice(0, 200)}`);
         if (res.status === 429 && attempt < 2) {
-          const retryAfter = Number(res.headers.get('retry-after') ?? 10);
-          const waitMs = Math.min(Math.max(Number.isFinite(retryAfter) ? retryAfter * 1000 : 10_000, 5_000), 30_000);
+          const retryAfter = Number(res.headers.get('retry-after') ?? 15);
+          const waitMs = Math.min(Math.max(Number.isFinite(retryAfter) ? retryAfter * 1000 : 15_000, 5_000), 30_000);
           lastErr = err;
           await new Promise((r) => setTimeout(r, waitMs));
           continue;
@@ -95,6 +106,7 @@ async function getJSON<T>(path: string, ttlMs = TTL_MS): Promise<T> {
       }
       const data = (await res.json()) as T;
       cache.set(url, { at: Date.now(), data });
+      fetchMeta.set(url, { cached: false });
       return data;
     } catch (e) {
       lastErr = e;
@@ -140,7 +152,8 @@ function toNum(v: string | number | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function mapPool(p: GtPool, included: GtIncluded[] = []): PoolAttr {
+/** Exported for unit tests. */
+export function mapPool(p: GtPool, included: GtIncluded[] = []): PoolAttr {
   const a = p.attributes;
   // included tokens arrive without a role tag; resolve by address match.
   const baseId = p.relationships?.base_token?.data?.id ?? '';
@@ -167,9 +180,11 @@ function mapPool(p: GtPool, included: GtIncluded[] = []): PoolAttr {
     volume24hSellUsd: toNum(a.volume_usd?.h24_sell),
     priceChange24hPct: toNum(a.price_change_percentage?.h24),
     txns24h: tx != null ? (tx.buys ?? 0) + (tx.sells ?? 0) : null,
-    // pool_fee_percentage comes back as e.g. "0.25" (percent) on some pools
-    // and null on others — normalise to a fraction, keep null when absent.
-    feePct: feeRaw == null ? null : feeRaw > 1 ? feeRaw / 100 : feeRaw,
+    // pool_fee_percentage is a PERCENT (e.g. "0.25" means 0.25%) — always
+    // divide by 100 to get the fraction. The old code only divided when the
+    // value was > 1, so a reported "0.25" was kept as 0.25 = a 25% fee.
+    // (Latent: every pool observed live so far reports null.)
+    feePct: feeRaw == null ? null : feeRaw / 100,
     createdAt: a.pool_created_at ?? null,
     reserveUsd: toNum(a.reserve_in_usd),
   };

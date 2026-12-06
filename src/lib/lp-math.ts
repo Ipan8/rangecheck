@@ -75,6 +75,10 @@ export interface BacktestResult {
   /** value change from price movement alone (IL), USD */
   ilUsd: number;
   ilPct: number;
+  /** HODL return vs entry capital, % — the market move of simply holding.
+   *  Identity (exact, by construction): netPct = feeIncomePct + ilPct +
+   *  hodlReturnPct. The UI shows all four so a judge can add them up. */
+  hodlReturnPct: number;
   netUsd: number;
   netPct: number;
   maxDrawdownPct: number;
@@ -155,7 +159,10 @@ export const DEX_DEFAULT_FEE: Record<string, number> = {
 };
 
 export function resolveFeePct(feePct: number | null, dexId: string): { fee: number; assumed: boolean } {
-  if (feePct != null && feePct > 0 && feePct < 0.5) return { fee: feePct, assumed: false };
+  // Reported fees arrive as fractions (mapPool normalises the pool's percent
+  // units). A reported fee above 10% is not a real DEX fee — it is a
+  // mis-scaled value, so fall back to the DEX default instead of trusting it.
+  if (feePct != null && feePct > 0 && feePct < 0.1) return { fee: feePct, assumed: false };
   const key = (dexId || '').toLowerCase();
   return { fee: DEX_DEFAULT_FEE[key] ?? DEX_DEFAULT_FEE.default, assumed: true };
 }
@@ -232,6 +239,7 @@ export function backtest(plan: PlanInput, candles: Candle[], dexId = ''): Backte
     feeIncomePct: (last.feesUsd / size) * 100,
     ilUsd: last.valueUsd - last.hodlUsd,
     ilPct: last.ilPct,
+    hodlReturnPct: ((last.hodlUsd - size) / size) * 100,
     netUsd: last.valueUsd + last.feesUsd - size,
     netPct: last.netPct,
     maxDrawdownPct: maxDd,
@@ -304,14 +312,42 @@ export function worstCaseCurve(plan: PlanInput, movesPct: number[]): { movePct: 
   });
 }
 
+/**
+ * Price moves (in %, one per side) beyond which the position's IL exceeds
+ * the given fee income. Each side is linearly interpolated between the
+ * 5-point scan grid, so the number is accurate to ~1%. Null when a side
+ * never crosses within ±200%. The UI states both sides — a one-sided
+ * breakeven hid the fact that the down side often breaks first.
+ */
+export function breakevenMovesPct(
+  plan: PlanInput,
+  feeIncomePct: number,
+): { up: number | null; down: number | null } {
+  const grid = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 150, 200];
+  const cross = (sign: 1 | -1): number | null => {
+    let prevM = 0;
+    let prevIl = 0;
+    for (const m of grid) {
+      const il = Math.abs(worstCaseCurve(plan, [sign * m])[0].ilPct);
+      if (il > feeIncomePct) {
+        if (prevM === 0) return sign * m;
+        const frac = (feeIncomePct - prevIl) / (il - prevIl);
+        return sign * (prevM + frac * (m - prevM));
+      }
+      prevM = m;
+      prevIl = il;
+    }
+    return null;
+  };
+  return { up: cross(1), down: cross(-1) };
+}
+
 /** Price move (in %) beyond which the position's IL exceeds the given fee income. */
 export function breakevenMovePct(plan: PlanInput, feeIncomePct: number): number | null {
-  // Scan outward until |IL| > fee income; return the first crossing move.
-  for (const m of [5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 150, 200]) {
-    const down = worstCaseCurve(plan, [-m])[0].ilPct;
-    if (Math.abs(down) > feeIncomePct) return -m;
-    const up = worstCaseCurve(plan, [m])[0].ilPct;
-    if (Math.abs(up) > feeIncomePct) return m;
-  }
-  return null;
+  // Tighter side only — kept for backwards compatibility; the UI uses
+  // breakevenMovesPct (both sides) instead.
+  const { up, down } = breakevenMovesPct(plan, feeIncomePct);
+  if (up == null) return down;
+  if (down == null) return up;
+  return Math.abs(up) <= Math.abs(down) ? up : down;
 }

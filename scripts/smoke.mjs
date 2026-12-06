@@ -127,6 +127,31 @@ async function main() {
       check('backtest realised vol present or null', v === null || (typeof v === 'number' && v >= 0), `vol=${v}`);
     }
 
+    // 4b2. Reconciliation + both-sided breakeven (QC Round 1: F2, F8)
+    {
+      const r = firstBacktest?.backtest;
+      check('backtest reports HODL return', r && Number.isFinite(r.hodlReturnPct), `hodl=${r?.hodlReturnPct}`);
+      check(
+        'net = fees + IL + HODL return',
+        r && Math.abs(r.netPct - (r.feeIncomePct + r.ilPct + r.hodlReturnPct)) < 0.01,
+        r ? `net ${r.netPct} vs ${r.feeIncomePct} + ${r.ilPct} + ${r.hodlReturnPct}` : 'no result',
+      );
+      const bm = firstBacktest?.breakevenMoves;
+      check(
+        'breakevenMoves has both sides',
+        bm && ('up' in bm) && ('down' in bm) && (bm.up === null || typeof bm.up === 'number') && (bm.down === null || typeof bm.down === 'number'),
+        JSON.stringify(bm),
+      );
+    }
+
+    // 4b3. Name search works (QC Round 1: F1) — "SOL" is the placeholder's
+    // own example and must return pools, not a 502.
+    {
+      const s = await getJSON('/api/pools?token=SOL');
+      check('search by token name 200', s.status === 200, `status ${s.status} ${s.json?.error ?? ''}`);
+      check('search by token name returns pools', Array.isArray(s.json?.pools) && s.json.pools.length >= 1, `${s.json?.pools?.length} pools`);
+    }
+
     // 4c. Same-pair compare (new in the gap-closing upgrade)
     {
       const c = await getJSON(`/api/compare?address=${poolAddr}&kind=dlmm&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);
@@ -141,6 +166,24 @@ async function main() {
         ranked.map((r) => `${r.name}:${r.netPct?.toFixed(1)}`).join(', '),
       );
       check('compare rows carry IL + max DD + time in range', ranked.length > 0 && ranked.every((r) => Number.isFinite(r.ilPct) && Number.isFinite(r.maxDrawdownPct) && Number.isFinite(r.timeInRangePct)));
+      check(
+        'compare row errors are friendly (no raw upstream text)',
+        rows.every((r) => !r.error || !r.error.includes('CoinGecko API')),
+        rows.filter((r) => r.error).map((r) => r.error).join(' | '),
+      );
+    }
+
+    // 4d. Trace honesty on a repeat backtest (QC Round 1: F6) — local only:
+    // a fresh serverless instance per request has no shared cache, so the
+    // cached labelling can only be verified against one warm server.
+    if (BASE.includes('localhost')) {
+      const b2 = await getJSON(`/api/backtest?address=${poolAddr}&kind=cpmm&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);
+      const t2 = b2.json?.trace ?? [];
+      check(
+        'repeat backtest trace marks cached rows',
+        t2.length >= 2 && t2.every((x) => x.detail === 'cached'),
+        t2.map((x) => `${x.endpoint} -> ${x.detail}`).join(' | '),
+      );
     }
   } else {
     errors.push('no pool address from trending — downstream checks skipped');
