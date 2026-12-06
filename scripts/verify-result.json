@@ -1,7 +1,7 @@
 {
-  "at": "2026-12-06T01:49:39.100Z",
-  "base": "http://localhost:3000",
-  "passed": 56,
+  "at": "2026-12-06T02:12:58.985Z",
+  "base": "https://rangecheck-ipan12.vercel.app",
+  "passed": 55,
   "failed": 0,
   "checks": [
     {
@@ -57,7 +57,7 @@
     {
       "name": "trending pool has address+name+tvl",
       "ok": true,
-      "detail": "P=NIS / SOL tvl=55737.8698"
+      "detail": "P=NIS / SOL tvl=56929.8421"
     },
     {
       "name": "pool-by-address 200",
@@ -97,12 +97,12 @@
     {
       "name": "backtest dlmm net is finite",
       "ok": true,
-      "detail": "netPct=-27.889665973882515"
+      "detail": "netPct=-26.90257091588371"
     },
     {
       "name": "backtest dlmm fees >= 0",
       "ok": true,
-      "detail": "fees=57.97857630200397"
+      "detail": "fees=57.83288748809704"
     },
     {
       "name": "backtest dlmm series length matches candles",
@@ -137,12 +137,12 @@
     {
       "name": "backtest cpmm net is finite",
       "ok": true,
-      "detail": "netPct=60.746708615325204"
+      "detail": "netPct=60.78105604290263"
     },
     {
       "name": "backtest cpmm fees >= 0",
       "ok": true,
-      "detail": "fees=630.8842674811453"
+      "detail": "fees=629.6777433036717"
     },
     {
       "name": "backtest cpmm series length matches candles",
@@ -187,22 +187,22 @@
     {
       "name": "backtest realised vol present or null",
       "ok": true,
-      "detail": "vol=154.24841515165718"
+      "detail": "vol=153.6666669527018"
     },
     {
       "name": "backtest reports HODL return",
       "ok": true,
-      "detail": "hodl=-17.705078367815545"
+      "detail": "hodl=-17.217256766474158"
     },
     {
       "name": "net = fees + IL + HODL return",
       "ok": true,
-      "detail": "net -27.889665973882515 vs 5.797857630200397 + -15.98244523626737 + -17.705078367815545"
+      "detail": "net -26.90257091588371 vs 5.783288748809704 + -15.468602898219263 + -17.217256766474158"
     },
     {
       "name": "breakevenMoves has both sides",
       "ok": true,
-      "detail": "{\"up\":11.595715260400794,\"down\":-16.072467070487125}"
+      "detail": "{\"up\":11.566577497619408,\"down\":-16.044804830443777}"
     },
     {
       "name": "search by token name 200",
@@ -217,7 +217,7 @@
     {
       "name": "backtest generatedAt is an ISO timestamp",
       "ok": true,
-      "detail": "2026-12-06T01:49:13.954Z"
+      "detail": "2026-12-06T02:12:08.609Z"
     },
     {
       "name": "backtest provenance present",
@@ -237,7 +237,7 @@
     {
       "name": "provenance realisedVol has endpoint or an error reason",
       "ok": true,
-      "detail": "{\"endpoint\":\"GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/hour?aggregate=1&limit=25\",\"source\":\"coingecko-pro\",\"fetchedAt\":\"2026-12-06T01:49:13.955Z\"}"
+      "detail": "{\"endpoint\":\"GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/hour?aggregate=1&limit=25\",\"source\":\"coingecko-pro\",\"fetchedAt\":\"2026-12-06T02:12:08.609Z\"}"
     },
     {
       "name": "token security present or n/a with a reason (never a guess)",
@@ -262,7 +262,7 @@
     {
       "name": "compare rows ranked by net desc",
       "ok": true,
-      "detail": "SOL / USDC:-27.4, SOL / USDC:-27.9, SOL / USDC:-30.6, SOL / USDC:-31.9, SOL / USDC:-33.4"
+      "detail": "SOL / USDC:-26.6, SOL / USDC:-26.9, SOL / USDC:-29.6, SOL / USDC:-31.0, SOL / USDC:-32.4"
     },
     {
       "name": "compare rows carry IL + max DD + time in range",
@@ -273,11 +273,6 @@
       "name": "compare row errors are friendly (no raw upstream text)",
       "ok": true,
       "detail": ""
-    },
-    {
-      "name": "repeat backtest trace marks cached rows",
-      "ok": true,
-      "detail": "GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE?include=base_token,quote_token,dex -> cached | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/day?aggregate=1&limit=31 -> cached | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryf"
     },
     {
       "name": "bad pool address handled (not 500)",

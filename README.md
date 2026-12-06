@@ -21,8 +21,10 @@ Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window
 - Browser verification: full user flow at **360 / 768 / 1280 / 1920px**, 0 console
   errors, 0 page errors, 0 px horizontal overflow at every width
   (`verify-2026-12-06-gapbuild/shoot.mjs` + screenshots).
-- Live smoke: run against the deployed URL after each redeploy — latest live run
-  recorded in `verify-2026-12-06-gapbuild/`.
+- Live smoke: **55/55 pass** against the deployed URL
+  (`node scripts/smoke.mjs https://rangecheck-ipan12.vercel.app`, 6 Dec 2026
+  ~02:12 WIB, deployment `dpl_3BzfwjSUA7pHxigTJCQMAU7xm9uj`) — 55 is the live
+  count because the repeat-backtest cached-trace check is local-only.
 - QC: Round 2 (6 Dec) was **not clean** — 3 LOW findings open (N1 breakeven ±5%
   floor, N2 realised-vol zero/blank states, N3 chart min/max label overlap);
   Round 3 re-verification pending before submit.
