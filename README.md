@@ -7,6 +7,25 @@
 Built for the **CoinGecko API × Superteam Solana Hackathon** (Long Tail track:
 Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window.
 
+## Verification (6 Dec 2026)
+
+- Math unit tests: **57/57 pass** (`npx tsx scripts/test-math.ts` — CPMM/DLMM math,
+  fee APR, APR quality flags, realised volatility, worst-case curve, both-sided
+  breakeven, net = fees + IL + HODL reconciliation, fee-% normalisation,
+  token-security parsing + top-10 share + stablecoin exemption).
+- Local smoke: **56/56 pass** (`node scripts/smoke.mjs http://localhost:3000` —
+  trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data
+  trace, realised vol, same-pair compare, name search, reconciliation,
+  both-sided breakeven, per-number provenance, freshness stamp, token security).
+- Browser verification: full user flow at **360 / 768 / 1280 / 1920px**, 0 console
+  errors, 0 page errors, 0 px horizontal overflow at every width
+  (`verify-2026-12-06-gapbuild/shoot.mjs` + screenshots).
+- Live smoke: run against the deployed URL after each redeploy — latest live run
+  recorded in `verify-2026-12-06-gapbuild/`.
+- QC: Round 2 (6 Dec) was **not clean** — 3 LOW findings open (N1 breakeven ±5%
+  floor, N2 realised-vol zero/blank states, N3 chart min/max label overlap);
+  Round 3 re-verification pending before submit.
+
 ## What it does
 
 1. **Find a pool** — paste a token mint or pool address, or browse established Solana pools (majors only, TVL ≥ $100k, 30+ days old; the raw trending feed is one click away).
@@ -15,11 +34,11 @@ Trading & Financial Markets), 1–15 Dec 2026. Built during the hackathon window
 3. **Plan a position** — size in USD, Meteora DLMM bins below/above the price (or full-range
    CPMM), horizon 7–180 days.
 4. **Backtest it on real OHLCV** — fee income vs impermanent loss, day by day, plus max
-   drawdown, % time in range, and the first breakeven day. The chart plots the position against HODL, so the gap between the lines IS the impermanent loss.
+   drawdown, % time in range, and the first breakeven day. The chart plots the position against HODL, so the gap between the lines is fees minus impermanent loss.
 5. **Compare the same plan across the pair's top pools** — the same position run on every top pool for the pair, ranked by backtested net. The pool with the highest fee APR is not always the one that keeps the most.
 6. **Read the risk panel first** — worst-case IL at −50%/−25%/−10%/+10%/+25%/+50%/+100%
-   price moves, the price move at which fees stop covering IL, realised volatility (annualised, from hourly closes), and a warning when your position is a large share of the pool's TVL. Every assumption is
-   listed next to the number it feeds, and a "Data behind this result" panel lists the exact live CoinGecko API calls behind the numbers.
+   price moves, the price move at which fees stop covering IL, realised volatility (annualised, from hourly closes), token security for the pool's base token (mint/freeze authority + top-10 holder share, from Solana mainnet RPC — `n/a` with the reason when the call fails, never a guess), and a warning when your position is a large share of the pool's TVL. Every assumption is
+   listed next to the number it feeds, every result figure cites the endpoint + fetch time that produced it, and a "Data behind this result" panel lists the exact live CoinGecko API calls behind the numbers.
 
 No profits are promised. Every result is labelled a backtest on past data.
 
@@ -108,12 +127,14 @@ is exactly why the risk panel sits next to it.
 
 ## Verification
 
-- Math unit tests: `npx tsx scripts/test-math.ts` (47 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation).
-- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (50 checks against
-  live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare, name search, reconciliation, both-sided breakeven, friendly compare errors; 49 of 50 run live — the repeat-backtest cached-trace check is local-only).
+- Math unit tests: `npx tsx scripts/test-math.ts` (57 checks, all pass — CPMM/DLMM math, fee APR, APR quality flags, realised volatility, worst-case curve, both-sided breakeven, net = fees + IL + HODL reconciliation identity, fee-% normalisation, token-security parsing + top-10 share + stablecoin exemption).
+- API smoke test: `node scripts/smoke.mjs http://localhost:3000` (56 checks against
+  live CoinGecko data — trending + established lists, pool detail, OHLCV, DLMM + CPMM backtests, data trace, realised vol, same-pair compare, name search, reconciliation, both-sided breakeven, friendly compare errors, per-number provenance, freshness stamp, token security; 55 of 56 run live — the repeat-backtest cached-trace check is local-only).
 - Browser verification: `node scripts/verify-browser-r2.mjs` (Playwright — full user flow
   incl. name search, compare-row click, repeat-backtest cached trace, 19 checks,
-  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-gap/`).
+  0 console errors, 0 page errors, 0 failed requests; screenshots in `verify-2026-12-06-gap/`);
+  plus the 6 Dec UI pass at 360 / 768 / 1280 / 1920px (`node verify-2026-12-06-gapbuild/shoot.mjs`,
+  0 console errors, 0 page errors, 0 px horizontal overflow at every width; screenshots + notes in `verify-2026-12-06-gapbuild/`).
 
 ## Attribution
 

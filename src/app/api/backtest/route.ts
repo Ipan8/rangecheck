@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getPool, getPoolOhlcv, dataSource, wasCached } from '@/lib/coingecko';
+import { getTokenSecurity } from '@/lib/token-security';
 import {
   backtest,
   feeApr,
@@ -28,16 +29,23 @@ export async function GET(req: Request) {
   const days = Math.max(7, Math.min(180, Number(searchParams.get('days') ?? 30) || 30));
 
   try {
+    // Freshness stamp (F9): when this result was generated.
+    const generatedAt = new Date().toISOString();
     // Data trace: every real API call this request made, with its measured
     // duration — or "cached" when the server cache served it. A cached row
     // is labelled as cached, never presented as a fresh live call. Only
     // calls this request actually made are listed — never a fabricated row.
-    const trace: { endpoint: string; status: number; detail: string }[] = [];
+    // Each row also carries fetchedAt (F8) so the UI can cite the endpoint
+    // + time behind every displayed figure.
+    const trace: { endpoint: string; status: number; detail: string; fetchedAt: string }[] = [];
+    const fetchedAtByKey = new Map<string, string>();
     const timed = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
       const t0 = Date.now();
       const out = await fn();
       const cached = wasCached(path);
-      trace.push({ endpoint: `GET ${path}`, status: 200, detail: cached ? 'cached' : `${Date.now() - t0} ms` });
+      const fetchedAt = new Date(t0).toISOString();
+      trace.push({ endpoint: `GET ${path}`, status: 200, detail: cached ? 'cached' : `${Date.now() - t0} ms`, fetchedAt });
+      fetchedAtByKey.set(path, fetchedAt);
       return out;
     };
     // timed() takes the FULL request path (including query string) so
@@ -71,8 +79,12 @@ export async function GET(req: Request) {
     // Realised volatility (annualised) from hourly closes. Reuse the hourly
     // candles when the backtest already fell back to them; otherwise fetch
     // the last 24 hourly bars. A failure here never fails the backtest —
-    // the number is a bonus, not a dependency.
+    // the number is a bonus, not a dependency. The failure reason is kept
+    // for the provenance entry only (the vol display itself is untouched —
+    // see QC Round 2, N2, reviewer's job).
     let realizedVolAnnualizedPct: number | null = null;
+    let realizedVolError: string | null = null;
+    let volEndpoint = '';
     try {
       const hourlyCloses =
         timeframeUsed === 'hour'
@@ -81,10 +93,58 @@ export async function GET(req: Request) {
               `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`,
               () => getPoolOhlcv(address, 'hour', 1, 25),
             );
+      volEndpoint =
+        timeframeUsed === 'hour'
+          ? `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`
+          : `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`;
       realizedVolAnnualizedPct = realizedVolAnnualized(hourlyCloses, 24 * 365);
-    } catch {
+    } catch (e) {
       realizedVolAnnualizedPct = null;
+      realizedVolError = e instanceof Error ? e.message : 'hourly data failed to load';
     }
+    // Token-security signal for the BASE token (F7). Never fails the
+    // backtest: on RPC failure the result carries nulls + a reason.
+    const tokenSecurityOutcome = await getTokenSecurity(pool.baseAddress).catch((e) => ({
+      security: null,
+      error: e instanceof Error ? e.message : 'token data unavailable',
+    }));
+    const poolEndpoint = `/networks/solana/pools/${address}?include=base_token,quote_token,dex`;
+    const ohlcvEndpoint =
+      timeframeUsed === 'day'
+        ? `/networks/solana/pools/${address}/ohlcv/day?aggregate=1&limit=${days + 1}`
+        : `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`;
+    // Per-number provenance (F8): for each displayed figure, the endpoint
+    // that produced it + the time it was fetched.
+    const provenance = {
+      feeApr: {
+        endpoint: `GET ${poolEndpoint}`,
+        source: dataSource(),
+        fetchedAt: fetchedAtByKey.get(poolEndpoint) ?? generatedAt,
+      },
+      backtest: {
+        endpoint: `GET ${ohlcvEndpoint}`,
+        source: dataSource(),
+        timeframe: timeframeUsed,
+        candles: candles.length,
+        fetchedAt: fetchedAtByKey.get(ohlcvEndpoint) ?? generatedAt,
+      },
+      realizedVol:
+        realizedVolError != null
+          ? { error: 'hourly data failed to load' }
+          : {
+              endpoint: `GET ${volEndpoint}`,
+              source: dataSource(),
+              fetchedAt: fetchedAtByKey.get(volEndpoint) ?? generatedAt,
+            },
+      tokenSecurity:
+        tokenSecurityOutcome.security != null
+          ? {
+              endpoint: 'Solana mainnet RPC: getAccountInfo (mint) + getTokenLargestAccounts',
+              source: 'solana-mainnet-rpc',
+              fetchedAt: tokenSecurityOutcome.security.fetchedAt,
+            }
+          : { error: tokenSecurityOutcome.error ?? 'token data unavailable' },
+    };
     const plan: PlanInput = {
       kind,
       sizeUsd,
@@ -101,13 +161,18 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       source: dataSource(),
+      generatedAt,
       timeframeUsed,
       trace,
+      provenance,
+      tokenSecurity: tokenSecurityOutcome.security,
+      tokenSecurityError: tokenSecurityOutcome.error,
       realizedVolAnnualizedPct,
       pool: {
         address: pool.address,
         name: pool.name,
         dex: pool.dexId,
+        baseSymbol: pool.baseSymbol,
         priceUsd: pool.priceUsd,
         tvlUsd: pool.tvlUsd,
         volume24hUsd: pool.volume24hUsd,

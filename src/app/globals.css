@@ -238,6 +238,14 @@ tr.selected td {
   font-size: 0.85rem;
 }
 
+/* Per-number provenance (F8): one quiet source line under a figure.
+   Same muted colour as the stat label, smaller — no new colour, no noise. */
+.prov {
+  color: var(--muted);
+  font-size: 0.78rem;
+  margin: 2px 0 0;
+}
+
 .holdings {
   list-style: none;
   padding: 0;

@@ -31,12 +31,39 @@ interface Pool {
   createdAt: string | null;
 }
 
+interface ProvenanceEntry {
+  endpoint?: string;
+  source?: string;
+  timeframe?: 'day' | 'hour';
+  candles?: number;
+  fetchedAt?: string;
+  error?: string;
+}
+
+interface TokenSecurityData {
+  mint: string;
+  mintAuthority: 'none' | 'active';
+  freezeAuthority: 'none' | 'active';
+  top10SharePct: number | null;
+  top10Error: string | null;
+  fetchedAt: string;
+}
+
 interface BacktestResponse {
   source: string;
+  generatedAt: string;
   timeframeUsed: 'day' | 'hour';
-  trace: { endpoint: string; status: number; detail: string }[];
+  trace: { endpoint: string; status: number; detail: string; fetchedAt?: string }[];
+  provenance: {
+    feeApr: ProvenanceEntry;
+    backtest: ProvenanceEntry;
+    realizedVol: ProvenanceEntry;
+    tokenSecurity: ProvenanceEntry;
+  };
+  tokenSecurity: TokenSecurityData | null;
+  tokenSecurityError: string | null;
   realizedVolAnnualizedPct: number | null;
-  pool: Pool & { feePctReported: number | null };
+  pool: Pool & { feePctReported: number | null; baseSymbol: string };
   plan: {
     kind: string;
     sizeUsd: number;
@@ -114,6 +141,27 @@ const friendlyError = (e: unknown): string => {
   return head.length > 0 ? head.slice(0, 160) : 'Request failed — try again.';
 };
 const fmtDate = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fmtTime = (iso: string | null | undefined) => {
+  if (!iso) return 'n/a';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? 'n/a' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+};
+const STABLECOIN_SYMBOLS = new Set(['USDC', 'USDT', 'USDE']);
+const isStablecoin = (s: string | null | undefined) => s != null && STABLECOIN_SYMBOLS.has(s.toUpperCase());
+
+// Per-number provenance (F8): one quiet source line under a figure — the
+// endpoint + fetch time live in the title attribute, not on the page.
+// Missing provenance renders n/a with a reason, never a bare dash (F9).
+function Prov({ entry, short }: { entry: ProvenanceEntry | null | undefined; short: string }) {
+  if (!entry) return <p className="prov">n/a — provenance unavailable</p>;
+  if (entry.error) return <p className="prov">n/a — {entry.error}</p>;
+  const extra = entry.candles != null ? ` · ${entry.candles} candles` : '';
+  return (
+    <p className="prov" title={`${entry.endpoint ?? ''}${extra} · fetched ${entry.fetchedAt ?? 'unknown'}`}>
+      {short} · {fmtTime(entry.fetchedAt)}
+    </p>
+  );
+}
 
 function feeAprOf(p: Pool): number | null {
   if (p.volume24hUsd == null || p.tvlUsd == null || p.tvlUsd <= 0) return null;
@@ -626,6 +674,7 @@ export default function Home() {
         <>
           <section className="card">
             <h2>Risk panel — read this first</h2>
+            <p className="muted">Data as of {fmtTime(result.generatedAt)} (your local time).</p>
             <div className="tablewrap">
             <table>
               <thead>
@@ -669,6 +718,42 @@ export default function Home() {
               Higher volatility means a concentrated range exits faster — and the worst-case
               rows above get closer.
             </p>
+            {/* Token security (F7) — the pool's BASE token, from Solana
+                mainnet RPC. A signal, not a verdict: amber, never red.
+                Stablecoins keep mint authority by design — stated, not
+                flagged. Missing data renders n/a with the reason (F9). */}
+            <h3>Token security — {selected?.baseSymbol ?? 'base token'}</h3>
+            {result.tokenSecurity ? (
+              <>
+                <p>
+                  Mint authority:{' '}
+                  {result.tokenSecurity.mintAuthority === 'none' ? (
+                    <b className="good">none — fixed supply</b>
+                  ) : isStablecoin(selected?.baseSymbol) ? (
+                    <>active — expected for a fiat-backed stablecoin</>
+                  ) : (
+                    <b className="warn">active — new tokens can be minted</b>
+                  )}
+                  {' · '}Freeze authority:{' '}
+                  {result.tokenSecurity.freezeAuthority === 'none' ? (
+                    <b className="good">none</b>
+                  ) : (
+                    <b className="warn">active — accounts can be frozen</b>
+                  )}
+                </p>
+                <p>
+                  Top-10 holders:{' '}
+                  {result.tokenSecurity.top10SharePct != null ? (
+                    <b>{result.tokenSecurity.top10SharePct.toFixed(1)}% of supply (includes DEX liquidity vaults)</b>
+                  ) : (
+                    <>n/a — {result.tokenSecurity.top10Error ?? 'holder data unavailable'}</>
+                  )}
+                </p>
+                <Prov entry={result.provenance?.tokenSecurity} short="Solana mainnet RPC" />
+              </>
+            ) : (
+              <p>Token security: n/a — {result.tokenSecurityError ?? 'token data unavailable'}</p>
+            )}
             <p className="warn">
               This pool&apos;s 24h price change is {fmtPct(selected?.priceChange24hPct ?? null)}.
               {selected?.priceChange24hPct != null && Math.abs(selected.priceChange24hPct) > 20
@@ -688,36 +773,43 @@ export default function Home() {
             <p className="muted">
               {fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)} · entry{' '}
               {fmtUsd(result.backtest.entryPrice, 6)} · exit {fmtUsd(result.backtest.exitPrice, 6)} ·
-              price moved {fmtPct(result.backtest.priceChangePct)}
+              price moved {fmtPct(result.backtest.priceChangePct)} · Data as of {fmtTime(result.generatedAt)}
             </p>
             <div className="grid">
               <div className="stat">
                 <b className={result.backtest.netPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.netPct)}</b>
                 <span>Net vs entry capital ({fmtUsd(result.backtest.netUsd)})</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b className="good">{fmtPct(result.backtest.feeIncomePct)}</b>
                 <span>Fees earned ({fmtUsd(result.backtest.feeIncomeUsd)})</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b className={result.backtest.ilPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.ilPct)}</b>
                 <span>Impermanent loss vs HODL ({fmtUsd(result.backtest.ilUsd)})</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b className={result.backtest.hodlReturnPct >= 0 ? 'good' : 'bad'}>{fmtPct(result.backtest.hodlReturnPct)}</b>
                 <span>HODL return (same capital, no LP)</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b>{fmtLoss(result.backtest.maxDrawdownPct)}</b>
                 <span>Max drawdown</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b>{fmtPct(result.backtest.timeInRangePct, 0)}</b>
                 <span>Time in range</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b>{result.backtest.breakevenDay == null ? 'Never' : `Day ${result.backtest.breakevenDay}`}</b>
                 <span>First breakeven day</span>
+                <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
                 <b>{result.feeApr24h == null ? '—' : fmtPct(result.feeApr24h * 100)}</b>
@@ -730,6 +822,7 @@ export default function Home() {
                     <span className="flag flag-spike">spike</span>
                   )}
                 </span>
+                <Prov entry={result.provenance?.feeApr} short="pool" />
               </div>
             </div>
             <NetChart series={result.backtest.series} sizeUsd={result.plan.sizeUsd} />

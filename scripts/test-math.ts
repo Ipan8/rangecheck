@@ -17,6 +17,7 @@ import {
   type Candle,
 } from '../src/lib/lp-math';
 import { mapPool } from '../src/lib/coingecko';
+import { authorityState, top10SharePct, isStablecoinSymbol } from '../src/lib/token-security';
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = '') {
@@ -209,6 +210,24 @@ console.log('Fee normalisation (QC Round 1: F13):');
   check('resolveFeePct trusts a real 0.25% fee', resolveFeePct(0.0025, 'orca').fee === 0.0025 && !resolveFeePct(0.0025, 'orca').assumed);
   check('resolveFeePct rejects a mis-scaled 25% fee', resolveFeePct(0.25, 'orca').assumed && resolveFeePct(0.25, 'orca').fee === 0.003, `got ${JSON.stringify(resolveFeePct(0.25, 'orca'))}`);
   check('resolveFeePct null -> orca default 0.30%', resolveFeePct(null, 'orca').fee === 0.003 && resolveFeePct(null, 'orca').assumed);
+}
+
+console.log('Token security (F7): mint authority, top-10 share, stablecoin exemption:');
+{
+  // Mint-authority parsing: kit Option shape { __option: 'Some', value } /
+  // { __option: 'None' } — the shape fetchMint decodes from the mint account.
+  check('authorityState Some -> active', authorityState({ __option: 'Some', value: 'Auth1111111111111111111111111111111111111' } as never) === 'active');
+  check('authorityState None -> none', authorityState({ __option: 'None' } as never) === 'none');
+  check('authorityState null -> none', authorityState(null) === 'none');
+  // Top-10 share: 10 accounts holding 10 each, supply 1,000,000,000 raw at 6 decimals = 1,000 units -> 10%.
+  check('top10SharePct 100 / 1000 = 10%', approx(top10SharePct([10, 10, 10, 10, 10, 10, 10, 10, 10, 10], BigInt(1_000_000_000), 6) ?? -1, 10, 1e-9));
+  check('top10SharePct ignores null entries', approx(top10SharePct([50, null, null, null, null, null, null, null, null, null], BigInt(1_000_000_000), 6) ?? -1, 5, 1e-9));
+  check('top10SharePct zero supply = null', top10SharePct([10, 10], BigInt(0), 6) === null);
+  // Stablecoin exemption: USDC/USDT/USDE keep mint authority by design.
+  check('isStablecoinSymbol USDC', isStablecoinSymbol('USDC') === true);
+  check('isStablecoinSymbol usdc (case-insensitive)', isStablecoinSymbol('usdc') === true);
+  check('isStablecoinSymbol SOL is not a stablecoin', isStablecoinSymbol('SOL') === false);
+  check('isStablecoinSymbol null is not a stablecoin', isStablecoinSymbol(null) === false);
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} TEST(S) FAILED`);

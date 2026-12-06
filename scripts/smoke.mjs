@@ -152,6 +152,38 @@ async function main() {
       check('search by token name returns pools', Array.isArray(s.json?.pools) && s.json.pools.length >= 1, `${s.json?.pools?.length} pools`);
     }
 
+    // 4b4. Freshness + provenance + token security (F7/F8/F9)
+    {
+      const bt = firstBacktest;
+      check('backtest generatedAt is an ISO timestamp', typeof bt?.generatedAt === 'string' && !Number.isNaN(Date.parse(bt.generatedAt)), bt?.generatedAt);
+      const prov = bt?.provenance;
+      check('backtest provenance present', prov && typeof prov === 'object', Object.keys(prov ?? {}).join(', '));
+      check(
+        'provenance feeApr cites pool endpoint + time',
+        prov?.feeApr?.endpoint?.startsWith('GET /networks/solana/pools/') && typeof prov.feeApr.fetchedAt === 'string',
+        prov?.feeApr?.endpoint,
+      );
+      check(
+        'provenance backtest cites OHLCV endpoint + candle count',
+        prov?.backtest?.endpoint?.includes('/ohlcv/') && typeof prov.backtest.candles === 'number' && prov.backtest.candles >= 2,
+        prov?.backtest?.endpoint,
+      );
+      check(
+        'provenance realisedVol has endpoint or an error reason',
+        prov?.realizedVol && (typeof prov.realizedVol.endpoint === 'string' || typeof prov.realizedVol.error === 'string'),
+        JSON.stringify(prov?.realizedVol),
+      );
+      check(
+        'token security present or n/a with a reason (never a guess)',
+        (bt?.tokenSecurity && ['none', 'active'].includes(bt.tokenSecurity.mintAuthority) && ['none', 'active'].includes(bt.tokenSecurity.freezeAuthority)) ||
+          (typeof bt?.tokenSecurityError === 'string' && bt.tokenSecurityError.length > 0),
+        bt?.tokenSecurity ? `mint=${bt.tokenSecurity.mintAuthority} freeze=${bt.tokenSecurity.freezeAuthority} top10=${bt.tokenSecurity.top10SharePct}` : bt?.tokenSecurityError,
+      );
+      if (bt?.tokenSecurity?.top10SharePct != null) {
+        check('top-10 share is a sane percent (0-100)', bt.tokenSecurity.top10SharePct >= 0 && bt.tokenSecurity.top10SharePct <= 100, `${bt.tokenSecurity.top10SharePct}`);
+      }
+    }
+
     // 4c. Same-pair compare (new in the gap-closing upgrade)
     {
       const c = await getJSON(`/api/compare?address=${poolAddr}&kind=dlmm&sizeUsd=1000&binsBelow=20&binsAbove=10&binStepBps=25&days=30`);

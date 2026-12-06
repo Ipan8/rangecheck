@@ -1,7 +1,7 @@
 {
-  "at": "2026-12-05T16:37:16.322Z",
-  "base": "http://localhost:3002",
-  "passed": 32,
+  "at": "2026-12-06T01:49:39.100Z",
+  "base": "http://localhost:3000",
+  "passed": 56,
   "failed": 0,
   "checks": [
     {
@@ -37,7 +37,7 @@
     {
       "name": "trending source field",
       "ok": true,
-      "detail": "geckoterminal-keyless"
+      "detail": "coingecko-pro"
     },
     {
       "name": "trending returns pools",
@@ -45,9 +45,19 @@
       "detail": "20 pools"
     },
     {
+      "name": "trending returns established list",
+      "ok": true,
+      "detail": "5 established"
+    },
+    {
+      "name": "established pools are majors-only + TVL>=100k + 30d old",
+      "ok": true,
+      "detail": "SOL / USDC, SOL / USDC, SOL / USDC, SOL / USDC, SOL / USDC"
+    },
+    {
       "name": "trending pool has address+name+tvl",
       "ok": true,
-      "detail": "P=NIS / SOL tvl=68518.4882"
+      "detail": "P=NIS / SOL tvl=55737.8698"
     },
     {
       "name": "pool-by-address 200",
@@ -57,7 +67,7 @@
     {
       "name": "pool detail matches address",
       "ok": true,
-      "detail": "P=NIS / SOL"
+      "detail": "SOL / USDC"
     },
     {
       "name": "ohlcv 200",
@@ -67,12 +77,12 @@
     {
       "name": "ohlcv returns candles",
       "ok": true,
-      "detail": "1 candles"
+      "detail": "30 candles"
     },
     {
       "name": "candle shape [t,o,h,l,c,v]",
       "ok": true,
-      "detail": "{\"t\":1796428800,\"open\":0.00002402315960592874,\"high\":0.001733112870123168,\"low\":0.0000177378974510724,\"close\":0.00076402"
+      "detail": "{\"t\":1794009600,\"open\":89.92481954518254,\"high\":91.0746812386157,\"low\":88.52288999999999,\"close\":89.80837763386769,\"volu"
     },
     {
       "name": "candles sorted oldest-first",
@@ -87,22 +97,22 @@
     {
       "name": "backtest dlmm net is finite",
       "ok": true,
-      "detail": "netPct=9.321438082270493"
+      "detail": "netPct=-27.889665973882515"
     },
     {
       "name": "backtest dlmm fees >= 0",
       "ok": true,
-      "detail": "fees=93.21438082270495"
+      "detail": "fees=57.97857630200397"
     },
     {
       "name": "backtest dlmm series length matches candles",
       "ok": true,
-      "detail": "17/17"
+      "detail": "31/31"
     },
     {
       "name": "backtest dlmm time-in-range 0-100",
       "ok": true,
-      "detail": "11.76470588235294"
+      "detail": "12.903225806451612"
     },
     {
       "name": "backtest dlmm worst-case 7 rows",
@@ -117,7 +127,7 @@
     {
       "name": "backtest dlmm timeframe reported",
       "ok": true,
-      "detail": "hour"
+      "detail": "day"
     },
     {
       "name": "backtest cpmm 200",
@@ -127,17 +137,17 @@
     {
       "name": "backtest cpmm net is finite",
       "ok": true,
-      "detail": "netPct=24.240377605789035"
+      "detail": "netPct=60.746708615325204"
     },
     {
       "name": "backtest cpmm fees >= 0",
       "ok": true,
-      "detail": "fees=266.52280420417236"
+      "detail": "fees=630.8842674811453"
     },
     {
       "name": "backtest cpmm series length matches candles",
       "ok": true,
-      "detail": "17/17"
+      "detail": "31/31"
     },
     {
       "name": "backtest cpmm time-in-range 0-100",
@@ -157,7 +167,117 @@
     {
       "name": "backtest cpmm timeframe reported",
       "ok": true,
-      "detail": "hour"
+      "detail": "day"
+    },
+    {
+      "name": "backtest trace lists real calls",
+      "ok": true,
+      "detail": "GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE?include=base_token,quote_token,dex | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/day?aggregate=1&limit=31 | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/hour?agg"
+    },
+    {
+      "name": "backtest trace all status 200",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "backtest trace endpoints are real CoinGecko paths",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "backtest realised vol present or null",
+      "ok": true,
+      "detail": "vol=154.24841515165718"
+    },
+    {
+      "name": "backtest reports HODL return",
+      "ok": true,
+      "detail": "hodl=-17.705078367815545"
+    },
+    {
+      "name": "net = fees + IL + HODL return",
+      "ok": true,
+      "detail": "net -27.889665973882515 vs 5.797857630200397 + -15.98244523626737 + -17.705078367815545"
+    },
+    {
+      "name": "breakevenMoves has both sides",
+      "ok": true,
+      "detail": "{\"up\":11.595715260400794,\"down\":-16.072467070487125}"
+    },
+    {
+      "name": "search by token name 200",
+      "ok": true,
+      "detail": "status 200 "
+    },
+    {
+      "name": "search by token name returns pools",
+      "ok": true,
+      "detail": "20 pools"
+    },
+    {
+      "name": "backtest generatedAt is an ISO timestamp",
+      "ok": true,
+      "detail": "2026-12-06T01:49:13.954Z"
+    },
+    {
+      "name": "backtest provenance present",
+      "ok": true,
+      "detail": "feeApr, backtest, realizedVol, tokenSecurity"
+    },
+    {
+      "name": "provenance feeApr cites pool endpoint + time",
+      "ok": true,
+      "detail": "GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE?include=base_token,quote_token,dex"
+    },
+    {
+      "name": "provenance backtest cites OHLCV endpoint + candle count",
+      "ok": true,
+      "detail": "GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/day?aggregate=1&limit=31"
+    },
+    {
+      "name": "provenance realisedVol has endpoint or an error reason",
+      "ok": true,
+      "detail": "{\"endpoint\":\"GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/hour?aggregate=1&limit=25\",\"source\":\"coingecko-pro\",\"fetchedAt\":\"2026-12-06T01:49:13.955Z\"}"
+    },
+    {
+      "name": "token security present or n/a with a reason (never a guess)",
+      "ok": true,
+      "detail": "mint=none freeze=none top10=null"
+    },
+    {
+      "name": "compare 200",
+      "ok": true,
+      "detail": "status 200 "
+    },
+    {
+      "name": "compare returns >= 2 pools",
+      "ok": true,
+      "detail": "5 pools"
+    },
+    {
+      "name": "compare includes the selected pool",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "compare rows ranked by net desc",
+      "ok": true,
+      "detail": "SOL / USDC:-27.4, SOL / USDC:-27.9, SOL / USDC:-30.6, SOL / USDC:-31.9, SOL / USDC:-33.4"
+    },
+    {
+      "name": "compare rows carry IL + max DD + time in range",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "compare row errors are friendly (no raw upstream text)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "repeat backtest trace marks cached rows",
+      "ok": true,
+      "detail": "GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE?include=base_token,quote_token,dex -> cached | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/ohlcv/day?aggregate=1&limit=31 -> cached | GET /networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryf"
     },
     {
       "name": "bad pool address handled (not 500)",

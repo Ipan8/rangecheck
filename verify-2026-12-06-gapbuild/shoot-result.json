@@ -1,0 +1,23 @@
+{
+  "at": "2026-12-06T01:49:11.900Z",
+  "base": "http://localhost:3000",
+  "notes": [
+    "360-phone home horizontal overflow: 0px",
+    "360-phone pool rows visible: 5",
+    "360-phone backtest horizontal overflow: 0px",
+    "360-phone chart w=294 viewport=360",
+    "768-tablet home horizontal overflow: 0px",
+    "768-tablet pool rows visible: 5",
+    "768-tablet backtest horizontal overflow: 0px",
+    "768-tablet chart w=702 viewport=768",
+    "1280-laptop home horizontal overflow: 0px",
+    "1280-laptop pool rows visible: 5",
+    "1280-laptop backtest horizontal overflow: 0px",
+    "1280-laptop chart w=954 viewport=1280",
+    "1920-desktop home horizontal overflow: 0px",
+    "1920-desktop pool rows visible: 5",
+    "1920-desktop backtest horizontal overflow: 0px",
+    "1920-desktop chart w=954 viewport=1920"
+  ],
+  "errors": []
+}
