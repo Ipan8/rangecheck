@@ -1,27 +1,20 @@
+/* RangeCheck — Warlock visual language (6 Dec 2026).
+   Dark violet terminal: near-black purple-tinted background, violet
+   gradient hero, colorful module tiles, spaced-uppercase section headers.
+   Visual restyle only — no class names removed, no logic touched. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-  --muted: #666;
-  --border: #e5e5e5;
-  --card: #fafafa;
-  --good: #15803d;
-  --bad: #b91c1c;
-  --warn: #a16207;
-  --accent: #1d4ed8;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --muted: #a3a3a3;
-    --border: #262626;
-    --card: #111;
-    --good: #4ade80;
-    --bad: #f87171;
-    --warn: #facc15;
-    --accent: #60a5fa;
-  }
+  --background: #0a0616;
+  --foreground: #f3eefc;
+  --muted: #a99ec7;
+  --border: #2e2450;
+  --card: #140e26;
+  --card-2: #1a1233;
+  --good: #34d399;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --accent: #8b5cf6;
+  --accent-bright: #a78bfa;
+  --accent-deep: #6d28d9;
 }
 
 html,
@@ -32,7 +25,9 @@ body {
 
 body {
   color: var(--foreground);
-  background: var(--background);
+  background:
+    radial-gradient(1200px 480px at 50% -10%, rgba(124, 58, 237, 0.22), transparent 60%),
+    var(--background);
   font-family: system-ui, -apple-system, "Segoe UI", Arial, Helvetica, sans-serif;
   -webkit-font-smoothing: antialiased;
   padding: 0;
@@ -44,7 +39,7 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 main {
@@ -53,35 +48,346 @@ main {
   padding: 24px 16px 64px;
 }
 
-header.page-head h1 {
-  font-size: 2rem;
+@media (max-width: 640px) {
+  main {
+    padding-bottom: 104px;
+  }
+}
+
+/* ---- Hero (Warlock: big violet gradient card, huge numbers, pills) ---- */
+header.page-head {
+  margin-bottom: 16px;
+}
+
+.hero {
+  background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 55%, #2e1065 100%);
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 12px 32px rgba(76, 29, 149, 0.45);
+  color: #fff;
+}
+
+.hero h1 {
+  font-size: 2.1rem;
   margin: 0 0 4px;
+  letter-spacing: -0.02em;
 }
 
-header.page-head p {
+.hero p {
+  color: rgba(255, 255, 255, 0.82);
+  margin: 0 0 12px;
+  font-size: 0.95rem;
+}
+
+.hero .pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.hero-numbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  padding-top: 14px;
+}
+
+/* Long figures ($32,936,325) do not fit two-across on a 360px hero —
+   stack the two numbers instead of shrinking them unreadable. */
+@media (max-width: 640px) {
+  .hero-numbers {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-num b {
+    font-size: 1.8rem;
+  }
+}
+
+.hero-num b {
+  display: block;
+  font-size: 2rem;
+  line-height: 1.1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-num span {
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.hero-num small {
+  display: block;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.72);
+  margin-top: 2px;
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #bbf7d0;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.live-pill::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+/* ---- Stat tiles (Warlock: 4 small tiles in a row) ---- */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tile-stat {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.tile-stat svg {
+  color: var(--accent-bright);
+  margin-bottom: 2px;
+}
+
+.tile-stat b {
+  display: block;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile-stat span {
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
-  margin: 0 0 8px;
 }
 
+.tile-stat small {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ---- Workflow modules (Warlock: 6 colorful gradient tiles) ---- */
+.modules-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-bright);
+  margin: 20px 0 10px;
+}
+
+.modules {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+/* Warlock is 2-col modules on mobile; 3-across at 360px squeezes the tiles
+   to 103px and wraps every title (QC Round 4 independent review NIT-1).
+   NOTE: this block must stay AFTER the base .modules rule — same
+   specificity, so source order decides. */
+@media (max-width: 640px) {
+  .modules {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.module {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  color: #fff;
+  text-decoration: none;
+  border-radius: 14px;
+  padding: 14px 8px 12px;
+  transition: transform 0.15s ease-out, filter 0.15s ease-out;
+}
+
+.module:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+}
+
+.module:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.module b {
+  font-size: 0.92rem;
+  line-height: 1.2;
+}
+
+.module span {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.module-purple {
+  background: linear-gradient(160deg, #6d28d9, #7c3aed);
+}
+
+.module-green {
+  background: linear-gradient(160deg, #047857, #059669);
+}
+
+.module-red {
+  background: linear-gradient(160deg, #b91c1c, #dc2626);
+}
+
+.module-blue {
+  background: linear-gradient(160deg, #1d4ed8, #2563eb);
+}
+
+.module-orange {
+  background: linear-gradient(160deg, #c2410c, #ea580c);
+}
+
+.module-pink {
+  background: linear-gradient(160deg, #be185d, #db2777);
+}
+
+/* ---- Shared bits ---- */
 .badge {
   display: inline-block;
   font-size: 0.8rem;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  background: rgba(139, 92, 246, 0.14);
   border-radius: 999px;
   padding: 2px 10px;
   margin-right: 6px;
-  color: var(--muted);
+  color: #c4b5fd;
+}
+
+.hero .badge {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  margin: 0;
+}
+
+/* Anchored sections must land clear of the fixed mobile bottom nav, and
+   tile/nav jumps scroll smoothly (QC Round 5 — dead module tiles). */
+section[id],
+#wallet,
+#compare {
+  scroll-margin-top: 12px;
+  scroll-margin-bottom: 96px;
+}
+
+/* Short hint shown under the module tiles when a jump cannot build its
+   section yet (pools still loading, backtest failed). */
+.nav-hint {
+  color: var(--warn);
+  font-size: 0.9rem;
+  margin: 8px 0 0;
 }
 
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 16px;
+  border-radius: 16px;
+  padding: 18px;
   margin: 16px 0;
+  position: relative;
+  overflow: hidden;
 }
 
-.card h2,
+/* Colored gradient top band, one per section (Warlock tile colours). */
+.card.band-purple::before,
+.card.band-green::before,
+.card.band-red::before,
+.card.band-blue::before,
+.card.band-orange::before,
+.card.band-pink::before {
+  content: "";
+  display: block;
+  height: 4px;
+  margin: -18px -18px 14px;
+}
+
+.card.band-purple::before {
+  background: linear-gradient(90deg, #6d28d9, #a855f7);
+}
+
+.card.band-green::before {
+  background: linear-gradient(90deg, #047857, #10b981);
+}
+
+.card.band-red::before {
+  background: linear-gradient(90deg, #b91c1c, #ef4444);
+}
+
+.card.band-blue::before {
+  background: linear-gradient(90deg, #1d4ed8, #3b82f6);
+}
+
+.card.band-orange::before {
+  background: linear-gradient(90deg, #c2410c, #f97316);
+}
+
+.card.band-pink::before {
+  background: linear-gradient(90deg, #be185d, #ec4899);
+}
+
+.card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e9e2ff;
+}
+
+.card h2 svg {
+  color: var(--accent-bright);
+  flex: none;
+}
+
 .card h3 {
   margin: 0 0 8px;
 }
@@ -114,14 +420,20 @@ header.page-head p {
 }
 
 .btn {
-  background: var(--accent);
+  background: linear-gradient(180deg, #8b5cf6, #7c3aed);
   color: #fff;
   border: none;
-  border-radius: 8px;
-  padding: 8px 14px;
+  border-radius: 10px;
+  padding: 9px 16px;
   cursor: pointer;
   font-size: 0.95rem;
+  font-weight: 600;
   margin: 4px 6px 4px 0;
+  box-shadow: 0 6px 16px rgba(124, 58, 237, 0.35);
+}
+
+.btn:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .btn:disabled {
@@ -131,8 +443,9 @@ header.page-head p {
 
 .btn-ghost {
   background: transparent;
-  color: var(--foreground);
-  border: 1px solid var(--border);
+  color: #e9e2ff;
+  border: 1px solid #7c5cd6;
+  box-shadow: none;
 }
 
 input,
@@ -140,10 +453,17 @@ select {
   font: inherit;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--background);
+  border-radius: 10px;
+  background: #0f0a1e;
   color: var(--foreground);
   margin: 4px 6px 4px 0;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.25);
 }
 
 label {
@@ -154,12 +474,26 @@ label {
 }
 
 ::selection {
-  background: rgba(29, 78, 216, 0.25);
+  background: rgba(139, 92, 246, 0.4);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-bright);
   outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2e2450;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .search-input {
@@ -202,12 +536,15 @@ th,
 td {
   text-align: left;
   padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid #241b40;
 }
 
 th {
   color: var(--muted);
   font-weight: 600;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 tr.clickable {
@@ -215,11 +552,11 @@ tr.clickable {
 }
 
 tr.clickable:hover td {
-  background: var(--border);
+  background: #1d1436;
 }
 
 tr.selected td {
-  background: rgba(29, 78, 216, 0.12);
+  background: rgba(139, 92, 246, 0.16);
 }
 
 .grid {
@@ -270,4 +607,47 @@ footer {
   margin-top: 32px;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* ---- Mobile bottom nav (Warlock) — phones only. Items call goTo() so
+   they build their section first (same fix as the module tiles, QC R5);
+   the href stays as the no-JS fallback. ---- */
+.bottomnav {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .bottomnav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    background: #120b24;
+    border-top: 1px solid var(--border);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    justify-content: space-around;
+  }
+
+  .bottomnav a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    color: var(--muted);
+    font-size: 0.7rem;
+    text-decoration: none;
+    padding: 4px 10px;
+    border-radius: 10px;
+  }
+
+  .bottomnav a:first-child {
+    color: var(--accent-bright);
+  }
+
+  .bottomnav a:focus-visible {
+    outline: 2px solid var(--accent-bright);
+    outline-offset: 1px;
+  }
 }

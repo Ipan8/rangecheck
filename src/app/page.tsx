@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { aprQuality, resolveFeePct } from '@/lib/lp-math';
 import type { Holding } from '@/components/WalletPanel';
@@ -155,6 +155,32 @@ const fmtTime = (iso: string | null | undefined) => {
 const STABLECOIN_SYMBOLS = new Set(['USDC', 'USDT', 'USDE']);
 const isStablecoin = (s: string | null | undefined) => s != null && STABLECOIN_SYMBOLS.has(s.toUpperCase());
 
+// Minimal inline SVG icon set (one consistent stroke) for section headers
+// and module tiles — no emoji, no icon font, no new dependency.
+const svgProps = {
+  width: 18,
+  height: 18,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.8,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+const I = {
+  search: (<svg {...svgProps}><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></svg>),
+  grid: (<svg {...svgProps}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>),
+  shield: (<svg {...svgProps}><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" /></svg>),
+  chart: (<svg {...svgProps}><path d="M3 17l6-6 4 4 8-8" /></svg>),
+  layers: (<svg {...svgProps}><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></svg>),
+  list: (<svg {...svgProps}><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><circle cx="3.5" cy="6" r="0.5" /><circle cx="3.5" cy="12" r="0.5" /><circle cx="3.5" cy="18" r="0.5" /></svg>),
+  sliders: (<svg {...svgProps}><line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" /><circle cx="9" cy="7" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="7" cy="17" r="2" /></svg>),
+  wallet: (<svg {...svgProps}><path d="M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" /><line x1="3" y1="10" x2="21" y2="10" /></svg>),
+  home: (<svg {...svgProps}><path d="M3 11l9-8 9 8" /><path d="M5 10v10h14V10" /></svg>),
+  dollar: (<svg {...svgProps}><line x1="12" y1="2" x2="12" y2="22" /><path d="M17 6.5c0-1.5-2.2-2.5-5-2.5s-5 1-5 2.5 1.5 2.3 5 3c3.5.7 5 1.5 5 3s-2.2 2.5-5 2.5-5-1-5-2.5" /></svg>),
+};
+
 // Per-number provenance (F8): one quiet source line under a figure — the
 // endpoint + fetch time live in the title attribute, not on the page.
 // Missing provenance renders n/a with a reason, never a bare dash (F9).
@@ -208,7 +234,7 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL vs HODL over the backtest window">
         <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="2 3" />
         <polyline points={hodlPoints} fill="none" stroke="#888" strokeWidth="1.5" strokeDasharray="5 3" />
-        <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
+        <polyline points={points} fill="none" stroke="#a78bfa" strokeWidth="2" />
         <rect x={pad - 3} y={maxLabelY - 11} width={labelW(maxText)} height={14} rx={2} style={{ fill: 'var(--card)' }} opacity={0.92} />
         <text x={pad} y={maxLabelY} fontSize="11" fill="#888">
           {maxText}
@@ -219,7 +245,7 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
         </text>
       </svg>
       <p className="muted">
-        <span style={{ color: '#1d4ed8' }}>— Your position (net)</span>
+        <span style={{ color: '#a78bfa' }}>— Your position (net)</span>
         {' · '}
         <span>- - HODL the same capital (no LP)</span>. The gap between the lines is
         fees minus impermanent loss — the LP&apos;s edge over simply holding.
@@ -228,15 +254,15 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
   );
 }
 
-// Fee APR cell with a quality flag. The APR annualises ONE day of volume:
-// when 24h volume is many times the TVL the number is a hot-day snapshot,
-// not a yield — so it is flagged, never hidden.
-function AprCell({ pool }: { pool: Pool }) {
-  const apr = feeAprOf(pool);
+// APR quality flag chip — the SAME chip the pool table and the result stat
+// show next to an APR. The APR annualises ONE day of volume: when 24h
+// volume is many times the TVL the number is a hot-day snapshot, not a
+// yield — so it is flagged, never hidden. (Shadow judge F1: the hero's big
+// APR was the one place it appeared bare, so the hero reuses this chip.)
+function AprFlag({ pool }: { pool: Pool }) {
   const { turnover, flag } = aprQuality(pool.volume24hUsd, pool.tvlUsd);
   return (
     <>
-      {pool.tvlUsd ? fmtPct((apr ?? 0) * 100) : '—'}
       {flag === 'high' && (
         <span className="flag flag-high" title={`24h volume is ${turnover?.toFixed(1)}× TVL — this APR annualises a hot day; treat it as a snapshot, not a yield.`}>
           {' '}high turnover
@@ -247,6 +273,17 @@ function AprCell({ pool }: { pool: Pool }) {
           {' '}spike · {turnover?.toFixed(1)}×
         </span>
       )}
+    </>
+  );
+}
+
+// Fee APR cell with a quality flag (value + AprFlag above).
+function AprCell({ pool }: { pool: Pool }) {
+  const apr = feeAprOf(pool);
+  return (
+    <>
+      {pool.tvlUsd ? fmtPct((apr ?? 0) * 100) : '—'}
+      <AprFlag pool={pool} />
     </>
   );
 }
@@ -275,6 +312,14 @@ export default function Home() {
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  // Short hint under the module tiles when a jump cannot build its
+  // section yet (pools still loading, backtest failed) — QC Round 5.
+  const [navHint, setNavHint] = useState<string | null>(null);
+  // Latest scroll intent ('result' | 'compare' | tile target). A Run
+  // auto-scroll must not fire after the user has moved on — e.g. Run then
+  // Compare in quick succession (QC Round 5, second pass): the slower
+  // completion wins the viewport, not the first one to finish.
+  const lastScrollTarget = useRef<string | null>(null);
 
   useEffect(() => {
     fetch('/api/trending')
@@ -323,13 +368,38 @@ export default function Home() {
     }
   }, [query]);
 
-  const runBacktest = useCallback(async () => {
-    if (!selected) return;
+  // Scroll a section into view once it renders (React state updates lag
+  // the fetch by a tick) — poll up to 3s, then fall back + hint instead
+  // of leaving a dead click. Used by tile/nav jumps and by the Run
+  // backtest button (QC Round 5).
+  const scrollToId = useCallback((id: string, fallbackId: string | null, hint?: string) => {
+    let tries = 0;
+    const tick = () => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setNavHint(null);
+        return;
+      }
+      if (++tries < 30) {
+        setTimeout(tick, 100);
+        return;
+      }
+      if (fallbackId) document.getElementById(fallbackId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (hint) setNavHint(hint);
+    };
+    tick();
+  }, []);
+
+  const runBacktest = useCallback(async (poolOverride?: Pool, opts?: { scrollToResult?: boolean }) => {
+    const pool = poolOverride ?? selected;
+    if (!pool) return;
+    if (opts?.scrollToResult) lastScrollTarget.current = 'result';
     setRunning(true);
     setRunError(null);
     try {
       const params = new URLSearchParams({
-        address: selected.address,
+        address: pool.address,
         kind,
         sizeUsd: String(sizeUsd),
         binsBelow: String(binsBelow),
@@ -340,21 +410,27 @@ export default function Home() {
       const d = await (await fetch(`/api/backtest?${params}`)).json();
       if (d.error) throw new Error(d.error);
       setResult(d as BacktestResponse);
+      // The result renders ~1 viewport below the fold — scroll it into
+      // view on completion (QC Round 5 nit), same scroll the tiles use —
+      // but only if the user has not moved on to something else since.
+      if (opts?.scrollToResult && lastScrollTarget.current === 'result') scrollToId('result', null);
     } catch (e) {
       setRunError(friendlyError(e));
     } finally {
       setRunning(false);
     }
-  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days]);
+  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days, scrollToId]);
 
   // Same plan, every top pool for this pair — ranked by backtested net.
-  const runCompare = useCallback(async () => {
-    if (!selected) return;
+  const runCompare = useCallback(async (poolOverride?: Pool, opts?: { scrollToCompare?: boolean }) => {
+    const pool = poolOverride ?? selected;
+    if (!pool) return;
+    if (opts?.scrollToCompare) lastScrollTarget.current = 'compare';
     setComparing(true);
     setCompareError(null);
     try {
       const params = new URLSearchParams({
-        address: selected.address,
+        address: pool.address,
         kind,
         sizeUsd: String(sizeUsd),
         binsBelow: String(binsBelow),
@@ -365,12 +441,16 @@ export default function Home() {
       const d = await (await fetch(`/api/compare?${params}`)).json();
       if (d.error) throw new Error(d.error);
       setCompare(d as CompareResponse);
+      // The compare table renders inside #plan, above the viewport once
+      // the Run scroll has moved past it — scroll it into view on
+      // completion (QC Round 5, second pass), same guard as the Run scroll.
+      if (opts?.scrollToCompare && lastScrollTarget.current === 'compare') scrollToId('compare', null);
     } catch (e) {
       setCompareError(friendlyError(e));
     } finally {
       setComparing(false);
     }
-  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days]);
+  }, [selected, kind, sizeUsd, binsBelow, binsAbove, binStepBps, days, scrollToId]);
 
   const holdingForSelected = useMemo(() => {
     if (!selected) return null;
@@ -395,25 +475,138 @@ export default function Home() {
     };
   }, [selected, result, kind, sizeUsd, binsBelow, binsAbove, binStepBps]);
 
+  // Hero snapshot (display-only): top Fee APR + total TVL of the pools the
+  // list below shows — same lists, same numbers, no new data source.
+  const heroPools = established.length > 0 ? established : trending;
+  const heroStats = useMemo(() => {
+    if (heroPools.length === 0) return null;
+    let topApr: { pool: Pool; apr: number } | null = null;
+    let totalTvl = 0;
+    let totalVol = 0;
+    for (const p of heroPools) {
+      totalTvl += p.tvlUsd ?? 0;
+      totalVol += p.volume24hUsd ?? 0;
+      const apr = feeAprOf(p);
+      if (apr != null && (topApr == null || apr > topApr.apr)) topApr = { pool: p, apr };
+    }
+    const topTvl = [...heroPools].sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0))[0];
+    return { topApr, totalTvl, totalVol, topTvl, count: heroPools.length };
+  }, [heroPools]);
+
   // Default view: established pools (majors, deep TVL, 30+ days old).
   // The raw trending feed stays one click away.
   const shownPools = showAllTrending || established.length === 0 ? trending : established;
 
+  // Module tiles + bottom nav jump to sections that render only after a
+  // pool is picked / a backtest runs. A plain anchor to a missing id is a
+  // dead click (QC Round 5 — Ivan tapped every tile on a cold load and
+  // nothing happened). goTo() builds the missing state first, then scrolls.
+  // A click ALWAYS produces a visible response — never a dead click.
+  type NavTarget = 'find' | 'pools' | 'plan' | 'risk' | 'result' | 'compare' | 'trace' | 'wallet';
+  const NEEDS_POOL: NavTarget[] = ['plan', 'risk', 'result', 'compare', 'trace'];
+
+  const goTo = useCallback(async (target: NavTarget) => {
+    // A tile/nav click is the newest intent — it cancels any pending
+    // Run/Compare auto-scroll still in flight.
+    lastScrollTarget.current = target;
+    let pool = selected;
+    if (NEEDS_POOL.includes(target) && !pool) {
+      // No pool picked yet: auto-select the top established pool so the
+      // section has something to show (same list the page already shows).
+      pool = shownPools[0] ?? null;
+      if (pool) {
+        setSelected(pool);
+        setResult(null);
+        setCompare(null);
+      }
+    }
+    if (NEEDS_POOL.includes(target) && !pool) {
+      setNavHint('Pools are still loading — try again in a moment.');
+      scrollToId('find', null);
+      return;
+    }
+    if ((target === 'risk' || target === 'result' || target === 'trace') && pool) {
+      // (Re)run when there is no result, or the result is for another pool
+      // (a search can change the selection without clearing the result).
+      if (!result || result.pool.address !== pool.address) await runBacktest(pool);
+    }
+    if (target === 'compare' && pool) {
+      const matchesPool = compare?.pools.some((r) => r.selected && r.address === pool.address) ?? false;
+      if (!matchesPool) await runCompare(pool);
+    }
+    scrollToId(target, pool ? 'plan' : 'find', 'That section is not ready yet — see the planner below.');
+  }, [selected, result, compare, shownPools, runBacktest, runCompare, scrollToId]);
+
   return (
     <main>
       <header className="page-head">
-        <h1>RangeCheck</h1>
-        <p>
-          LP Position Planner for Solana — backtest a liquidity position before you provide
-          it. Fee income vs impermanent loss, on real price history, with the risk in front.
-        </p>
-        <span className="badge">Powered by CoinGecko API</span>
-        {source && <span className="badge">Data: {source === 'coingecko-pro' ? 'CoinGecko Pro API' : 'CoinGecko onchain (keyless)'}</span>}
-        <span className="badge">Solana · devnet for on-chain records</span>
+        <div className="hero">
+          <h1>RangeCheck</h1>
+          <p>
+            LP Position Planner for Solana — backtest a liquidity position before you provide
+            it. Fee income vs impermanent loss, on real price history, with the risk in front.
+          </p>
+          <div className="pills">
+            <span className="live-pill">Live · {source === 'coingecko-pro' ? 'CoinGecko Pro' : 'CoinGecko'}</span>
+            <span className="badge">Powered by CoinGecko API</span>
+            <span className="badge">Solana · devnet for on-chain records</span>
+          </div>
+          <div className="hero-numbers">
+            <div className="hero-num">
+              <b>
+                {heroStats?.topApr ? fmtPct(heroStats.topApr.apr * 100, 0) : '—'}
+                {heroStats?.topApr && <AprFlag pool={heroStats.topApr.pool} />}
+              </b>
+              <span>Top Fee APR (24h snapshot)</span>
+              <small>{heroStats?.topApr ? heroStats.topApr.pool.name : 'loading pools…'}</small>
+            </div>
+            <div className="hero-num">
+              <b>{heroStats ? fmtUsd(heroStats.totalTvl, 0) : '—'}</b>
+              <span>Established TVL</span>
+              <small>{heroStats ? `${heroStats.count} pools` : 'loading pools…'}</small>
+            </div>
+          </div>
+        </div>
+        <div className="tiles">
+          <div className="tile-stat">
+            {I.layers}
+            <b>{heroStats ? heroStats.count : '—'}</b>
+            <span>Pools</span>
+            <small>established</small>
+          </div>
+          <div className="tile-stat">
+            {I.chart}
+            <b>{heroStats?.topTvl ? fmtUsd(heroStats.topTvl.tvlUsd, 0) : '—'}</b>
+            <span>Top pool TVL</span>
+            <small>{heroStats?.topTvl ? heroStats.topTvl.name : '—'}</small>
+          </div>
+          <div className="tile-stat">
+            {I.dollar}
+            <b>{heroStats ? fmtUsd(heroStats.totalVol, 0) : '—'}</b>
+            <span>24h volume</span>
+            <small>established pools</small>
+          </div>
+          <div className="tile-stat">
+            {I.shield}
+            <b>{source === 'coingecko-pro' ? 'Pro' : source ? 'Keyless' : '—'}</b>
+            <span>Data source</span>
+            <small>{source === 'coingecko-pro' ? 'CoinGecko Pro API' : 'CoinGecko onchain'}</small>
+          </div>
+        </div>
+        <div className="modules-head">{I.grid} Workflow modules</div>
+        <nav className="modules" aria-label="Workflow modules">
+          <a className="module module-purple" href="#find" onClick={(e) => { e.preventDefault(); void goTo('find'); }}>{I.search}<b>Find a pool</b><span>Search &amp; pick a pool</span></a>
+          <a className="module module-green" href="#plan" onClick={(e) => { e.preventDefault(); void goTo('plan'); }}>{I.sliders}<b>Plan a position</b><span>Size, range &amp; horizon</span></a>
+          <a className="module module-red" href="#risk" onClick={(e) => { e.preventDefault(); void goTo('risk'); }}>{I.shield}<b>Risk panel</b><span>Worst case before profit</span></a>
+          <a className="module module-blue" href="#result" onClick={(e) => { e.preventDefault(); void goTo('result'); }}>{I.chart}<b>Backtest result</b><span>Fees vs IL, real history</span></a>
+          <a className="module module-orange" href="#compare" onClick={(e) => { e.preventDefault(); void goTo('compare'); }}>{I.layers}<b>Compare pools</b><span>Same plan, every top pool</span></a>
+          <a className="module module-pink" href="#trace" onClick={(e) => { e.preventDefault(); void goTo('trace'); }}>{I.list}<b>Data trace</b><span>Every API call, traced</span></a>
+        </nav>
+        {navHint && <p className="nav-hint" role="status">{navHint}</p>}
       </header>
 
-      <section className="card">
-        <h2>1 · Find a pool</h2>
+      <section className="card band-purple" id="find">
+        <h2>{I.search} 1 · Find a pool</h2>
         <p className="muted">
           Paste a token mint, a pool address, or a token name. Or pick an established Solana pool below.
         </p>
@@ -479,8 +672,8 @@ export default function Home() {
         </p>
       </section>
 
-      <section className="card">
-        <h2>{showAllTrending ? 'Trending Solana pools' : 'Established Solana pools'}</h2>
+      <section className="card" id="pools">
+        <h2>{I.home} {showAllTrending ? 'Trending Solana pools' : 'Established Solana pools'}</h2>
         <p className="muted">
           {showAllTrending
             ? 'The raw trending feed — newest memecoins included.'
@@ -538,8 +731,8 @@ export default function Home() {
       </section>
 
       {selected && (
-        <section className="card">
-          <h2>2 · Plan a position — {selected.name}</h2>
+        <section className="card band-green" id="plan">
+          <h2>{I.sliders} 2 · Plan a position — {selected.name}</h2>
           <p className="muted">
             Pool <span className="mono">{selected.address}</span> · DEX {selected.dexId || 'unknown'} ·
             TVL {fmtUsd(selected.tvlUsd, 0)} · Vol 24h {fmtUsd(selected.volume24hUsd, 0)} ·
@@ -600,16 +793,16 @@ export default function Home() {
               </p>
             </div>
           )}
-          <button className="btn" onClick={runBacktest} disabled={running}>
+          <button className="btn" onClick={() => void runBacktest(undefined, { scrollToResult: true })} disabled={running}>
             {running ? 'Backtesting…' : 'Run backtest on real history'}
           </button>{' '}
-          <button className="btn btn-ghost" onClick={runCompare} disabled={comparing}>
+          <button className="btn btn-ghost" onClick={() => void runCompare(undefined, { scrollToCompare: true })} disabled={comparing}>
             {comparing ? 'Comparing pools…' : 'Compare this plan across the pair’s top pools'}
           </button>
           {runError && <p className="error">{runError}</p>}
           {compareError && <p className="error">{compareError}</p>}
           {compare && compare.pools.length > 0 && (
-            <>
+            <div id="compare">
               <h3>Same plan, every top pool for {selected.name} — ranked by backtested net</h3>
               <p className="muted">
                 The same ${sizeUsd.toLocaleString()} {kind === 'dlmm' ? 'DLMM' : 'CPMM full-range'} plan,
@@ -683,15 +876,15 @@ export default function Home() {
               </table>
               </div>
               <p className="muted">Click a row to load that pool into the planner.</p>
-            </>
+            </div>
           )}
         </section>
       )}
 
       {result && (
         <>
-          <section className="card">
-            <h2>Risk panel — read this first</h2>
+          <section className="card band-red" id="risk">
+            <h2>{I.shield} Risk panel — read this first</h2>
             <p className="muted">Data as of {fmtTime(result.generatedAt)} (your local time).</p>
             <div className="tablewrap">
             <table>
@@ -786,8 +979,8 @@ export default function Home() {
             </p>
           </section>
 
-          <section className="card">
-            <h2>3 · Backtest result — {result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles of real history</h2>
+          <section className="card band-blue" id="result">
+            <h2>{I.chart} 3 · Backtest result — {result.backtest.candlesUsed} {result.timeframeUsed === 'hour' ? 'hourly' : 'daily'} candles of real history</h2>
             <p className="muted">
               {fmtDate(result.backtest.fromTs)} → {fmtDate(result.backtest.toTs)} · entry{' '}
               {fmtUsd(result.backtest.entryPrice, 6)} · exit {fmtUsd(result.backtest.exitPrice, 6)} ·
@@ -855,7 +1048,7 @@ export default function Home() {
           </section>
 
           <section className="card">
-            <h2>Assumptions behind these numbers</h2>
+            <h2>{I.list} Assumptions behind these numbers</h2>
             <ul className="muted">
               <li>
                 Fee rate used: {(result.plan.feePctUsed * 100).toFixed(2)}%{' '}
@@ -871,8 +1064,8 @@ export default function Home() {
             </ul>
           </section>
 
-          <section className="card">
-            <h2>Data behind this result</h2>
+          <section className="card band-pink" id="trace">
+            <h2>{I.layers} Data behind this result</h2>
             <p className="muted">
               Every number above came from these CoinGecko API calls (via the server
               proxy — the key, if any, never reaches the browser). Rows marked{' '}
@@ -909,7 +1102,16 @@ export default function Home() {
         </>
       )}
 
-      <WalletPanel onHoldings={setHoldings} planToRecord={planToRecord} />
+      <div id="wallet">
+        <WalletPanel onHoldings={setHoldings} planToRecord={planToRecord} />
+      </div>
+
+      <nav className="bottomnav" aria-label="Sections">
+        <a href="#pools" onClick={(e) => { e.preventDefault(); void goTo('pools'); }}>{I.home}<span>Pools</span></a>
+        <a href="#plan" onClick={(e) => { e.preventDefault(); void goTo('plan'); }}>{I.sliders}<span>Plan</span></a>
+        <a href="#result" onClick={(e) => { e.preventDefault(); void goTo('result'); }}>{I.chart}<span>Results</span></a>
+        <a href="#wallet" onClick={(e) => { e.preventDefault(); void goTo('wallet'); }}>{I.wallet}<span>Wallet</span></a>
+      </nav>
 
       <footer>
         <p>
