@@ -237,5 +237,31 @@ console.log('Token security (F7): mint authority, top-10 share, stablecoin exemp
   check('shortRpcReason never echoes the raw text', !shortRpcReason(new Error('Solana error #8100002; secret-blob-xyz')).includes('8100002'));
 }
 
+console.log('QC Round 3 (N1/N2): below-grid breakeven interpolation + vol needs ≥2 returns:');
+{
+  const dlmm = { kind: 'dlmm', sizeUsd: 1000, binsBelow: 20, binsAbove: 10, binStepBps: 25, feePct: 0.0025, tvlUsd: 1_000_000 } as const;
+  // N1: Blepp/SOL shape — +0.004% fees on a young pool. The true crossing
+  // is far below the 5% grid floor; the old code returned ±5%.
+  const tiny = breakevenMovesPct(dlmm, 0.004);
+  check('breakeven below-grid up is tiny but > 0', tiny.up != null && tiny.up > 0 && tiny.up < 1, `got ${tiny.up}`);
+  check('breakeven below-grid down is tiny but < 0', tiny.down != null && tiny.down < 0 && tiny.down > -1, `got ${tiny.down}`);
+  // Zero fees: the crossing is at no move at all.
+  const zero = breakevenMovesPct(dlmm, 0);
+  check('breakeven zero fees = 0 both sides', zero.up === 0 && zero.down === 0, `got ${JSON.stringify(zero)}`);
+  // Regression: the 9.09% case still interpolates between grid points.
+  const big = breakevenMovesPct(dlmm, 9.09);
+  check('breakeven 9.09% up still ≈ +18%', big.up != null && big.up > 15 && big.up < 20, `got ${big.up}`);
+  check('breakeven 9.09% down still ≈ -22%', big.down != null && big.down < -20 && big.down > -25, `got ${big.down}`);
+  // N2: a single return has zero variance around its own mean — that is
+  // not a measured 0% vol.
+  const two: Candle[] = [
+    { t: 1700000000, open: 100, high: 100, low: 100, close: 100, volume: 1_000_000 },
+    { t: 1700003600, open: 100, high: 101, low: 100, close: 101, volume: 1_000_000 },
+  ];
+  check('realizedVol 2 closes (1 return) = null', realizedVolAnnualized(two, 8760) === null);
+  // Flat price with 2+ returns is still a genuine 0.
+  check('realizedVol flat 10 closes still = 0', realizedVolAnnualized(flatCandles(10), 365) === 0);
+}
+
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

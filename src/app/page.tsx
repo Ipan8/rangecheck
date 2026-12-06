@@ -63,6 +63,8 @@ interface BacktestResponse {
   tokenSecurity: TokenSecurityData | null;
   tokenSecurityError: string | null;
   realizedVolAnnualizedPct: number | null;
+  realizedVolReason: 'too-little-history' | 'load-failed' | null;
+  realizedVolCloses: number;
   pool: Pool & { feePctReported: number | null; baseSymbol: string };
   plan: {
     kind: string;
@@ -128,6 +130,10 @@ const fmtUsd = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `$${n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 })}`;
 const fmtPct = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(d)}%`;
+// A breakeven move below 1% is not "0%" — fmtPct(x, 0) would round it to
+// "+0%", which reads as "no move at all". Show the bound instead (N1).
+const fmtBreakevenMove = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(n) ? '—' : Math.abs(n) < 1 ? '<1%' : fmtPct(n, 0);
 // A drawdown is a loss magnitude — never show it with a "+" sign (F11).
 const fmtLoss = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n) ? '—' : `${Math.abs(n).toFixed(d)}%`;
@@ -187,17 +193,29 @@ function NetChart({ series, sizeUsd }: { series: BacktestResponse['backtest']['s
   const points = series.map((s, i) => `${x(i)},${y(s.netPct)}`).join(' ');
   const hodlPoints = series.map((s, i) => `${x(i)},${y(hodlVals[i])}`).join(' ');
   const zeroY = y(0);
+  // Min/max labels: sit next to their line points, clamped inside the
+  // chart, with a card-coloured chip behind the text so they never sit on
+  // the line or the edge (QC Round 2, N3 — a flat series put "+0.00% min"
+  // on the line itself, struck through at the bottom edge).
+  const maxText = `${fmtPct(max)} max`;
+  const minText = `${fmtPct(min)} min`;
+  const labelW = (t: string) => t.length * 6.5 + 6;
+  let maxLabelY = Math.min(Math.max(y(max) + 14, pad + 11), H - pad - 2);
+  const minLabelY = Math.min(Math.max(y(min) - 6, pad + 11), H - pad - 2);
+  if (Math.abs(maxLabelY - minLabelY) < 13) maxLabelY = Math.max(minLabelY - 14, pad + 11);
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Net PnL vs HODL over the backtest window">
         <line x1={pad} y1={zeroY} x2={W - pad} y2={zeroY} stroke="#888" strokeDasharray="2 3" />
         <polyline points={hodlPoints} fill="none" stroke="#888" strokeWidth="1.5" strokeDasharray="5 3" />
         <polyline points={points} fill="none" stroke="#1d4ed8" strokeWidth="2" />
-        <text x={pad} y={pad + 10} fontSize="11" fill="#888">
-          {fmtPct(max)} max
+        <rect x={pad - 3} y={maxLabelY - 11} width={labelW(maxText)} height={14} rx={2} style={{ fill: 'var(--card)' }} opacity={0.92} />
+        <text x={pad} y={maxLabelY} fontSize="11" fill="#888">
+          {maxText}
         </text>
-        <text x={pad} y={H - pad} fontSize="11" fill="#888">
-          {fmtPct(min)} min
+        <rect x={pad - 3} y={minLabelY - 11} width={labelW(minText)} height={14} rx={2} style={{ fill: 'var(--card)' }} opacity={0.92} />
+        <text x={pad} y={minLabelY} fontSize="11" fill="#888">
+          {minText}
         </text>
       </svg>
       <p className="muted">
@@ -703,18 +721,18 @@ export default function Home() {
                   Fees from this backtest ({fmtPct(result.backtest.feeIncomePct)}) stop covering
                   impermanent loss if the price moves beyond{' '}
                   {result.breakevenMoves.up != null && result.breakevenMoves.down != null ? (
-                    <><b>{fmtPct(result.breakevenMoves.up, 0)}</b> up or <b>{fmtPct(result.breakevenMoves.down, 0)}</b> down</>
+                    <><b>{fmtBreakevenMove(result.breakevenMoves.up)}</b> up or <b>{fmtBreakevenMove(result.breakevenMoves.down)}</b> down</>
                   ) : result.breakevenMoves.up != null ? (
-                    <><b>{fmtPct(result.breakevenMoves.up, 0)}</b> up</>
+                    <><b>{fmtBreakevenMove(result.breakevenMoves.up)}</b> up</>
                   ) : (
-                    <><b>{fmtPct(result.breakevenMoves.down, 0)}</b> down</>
+                    <><b>{fmtBreakevenMove(result.breakevenMoves.down)}</b> down</>
                   )}.
                 </>
               )}
             </p>
             <p>
               Realised volatility (annualised, from the last 24 hourly closes):{' '}
-              <b>{result.realizedVolAnnualizedPct != null ? fmtPct(result.realizedVolAnnualizedPct, 0) : '—'}</b>.
+              <b>{result.realizedVolAnnualizedPct != null ? fmtPct(result.realizedVolAnnualizedPct, 0) : result.realizedVolReason === 'too-little-history' ? '— (too little history)' : result.realizedVolReason === 'load-failed' ? '— (couldn\'t load — retry)' : '— (no data)'}</b>.
               Higher volatility means a concentrated range exits faster — and the worst-case
               rows above get closer.
             </p>
@@ -812,9 +830,12 @@ export default function Home() {
                 <Prov entry={result.provenance?.backtest} short="ohlcv" />
               </div>
               <div className="stat">
-                <b>{result.feeApr24h == null ? '—' : fmtPct(result.feeApr24h * 100)}</b>
+                <b>{result.feeApr24h == null ? 'n/a' : fmtPct(result.feeApr24h * 100)}</b>
                 <span>
                   Fee APR (24h snapshot)
+                  {result.feeApr24h == null && (
+                    <> — {selected?.volume24hUsd == null ? 'no 24h volume reported' : 'TVL missing'}</>
+                  )}
                   {selected && aprQuality(selected.volume24hUsd, selected.tvlUsd).flag === 'high' && (
                     <span className="flag flag-high">high turnover</span>
                   )}

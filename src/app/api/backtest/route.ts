@@ -79,11 +79,12 @@ export async function GET(req: Request) {
     // Realised volatility (annualised) from hourly closes. Reuse the hourly
     // candles when the backtest already fell back to them; otherwise fetch
     // the last 24 hourly bars. A failure here never fails the backtest —
-    // the number is a bonus, not a dependency. The failure reason is kept
-    // for the provenance entry only (the vol display itself is untouched —
-    // see QC Round 2, N2, reviewer's job).
+    // the number is a bonus, not a dependency. The reason for a missing
+    // number is returned as realizedVolReason so the UI can state it
+    // (QC Round 3, N2) instead of showing a bare "—" or a "+0%".
     let realizedVolAnnualizedPct: number | null = null;
     let realizedVolError: string | null = null;
+    let realizedVolCloses = 0;
     let volEndpoint = '';
     try {
       const hourlyCloses =
@@ -93,6 +94,7 @@ export async function GET(req: Request) {
               `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=25`,
               () => getPoolOhlcv(address, 'hour', 1, 25),
             );
+      realizedVolCloses = hourlyCloses.length;
       volEndpoint =
         timeframeUsed === 'hour'
           ? `/networks/solana/pools/${address}/ohlcv/hour?aggregate=1&limit=${Math.min(days * 24, 1000)}`
@@ -101,6 +103,20 @@ export async function GET(req: Request) {
     } catch (e) {
       realizedVolAnnualizedPct = null;
       realizedVolError = e instanceof Error ? e.message : 'hourly data failed to load';
+    }
+    // A vol number needs enough history to mean anything: fewer than 12
+    // hourly closes cannot support an annualised figure, and a single
+    // return would read as a measured 0% (QC Round 2, N2). The UI gets a
+    // machine-readable reason so it can say why the number is absent
+    // instead of showing a bare "—" or a "+0%".
+    let realizedVolReason: 'too-little-history' | 'load-failed' | null = null;
+    if (realizedVolError != null) {
+      realizedVolReason = 'load-failed';
+    } else if (realizedVolCloses < 12) {
+      realizedVolAnnualizedPct = null;
+      realizedVolReason = 'too-little-history';
+    } else if (realizedVolAnnualizedPct == null) {
+      realizedVolReason = 'too-little-history';
     }
     // Token-security signal for the BASE token (F7). Never fails the
     // backtest: on RPC failure the result carries nulls + a reason.
@@ -168,6 +184,8 @@ export async function GET(req: Request) {
       tokenSecurity: tokenSecurityOutcome.security,
       tokenSecurityError: tokenSecurityOutcome.error,
       realizedVolAnnualizedPct,
+      realizedVolReason,
+      realizedVolCloses,
       pool: {
         address: pool.address,
         name: pool.name,

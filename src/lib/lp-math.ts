@@ -281,8 +281,10 @@ export function aprQuality(
 // ─── Realised volatility ──────────────────────────────────────────────────
 // Annualised standard deviation of log returns over the given candles.
 // periodsPerYear: 365 for daily closes, 8760 for hourly closes.
-// Returns null when fewer than 2 closes exist; 0 for a flat price.
-// (Reference: Arcanum's 24h realised-vol number; same standard formula.)
+// Returns null when fewer than 2 closes exist, or when fewer than 2 valid
+// returns exist: a single return has zero variance around its own mean,
+// which would read as a measured 0% — not a measurement (QC Round 2, N2).
+// 0 for a flat price with 2+ returns.
 export function realizedVolAnnualized(candles: Candle[], periodsPerYear: number): number | null {
   if (!Array.isArray(candles) || candles.length < 2 || !(periodsPerYear > 0)) return null;
   const rets: number[] = [];
@@ -291,7 +293,7 @@ export function realizedVolAnnualized(candles: Candle[], periodsPerYear: number)
     const cur = candles[i].close;
     if (prev > 0 && cur > 0) rets.push(Math.log(cur / prev));
   }
-  if (rets.length < 1) return null;
+  if (rets.length < 2) return null;
   const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
   const variance = rets.reduce((a, r) => a + (r - mean) * (r - mean), 0) / rets.length;
   return Math.sqrt(variance) * Math.sqrt(periodsPerYear) * 100;
@@ -315,9 +317,13 @@ export function worstCaseCurve(plan: PlanInput, movesPct: number[]): { movePct: 
 /**
  * Price moves (in %, one per side) beyond which the position's IL exceeds
  * the given fee income. Each side is linearly interpolated between the
- * 5-point scan grid, so the number is accurate to ~1%. Null when a side
- * never crosses within ±200%. The UI states both sides — a one-sided
- * breakeven hid the fact that the down side often breaks first.
+ * 5-point scan grid, so the number is accurate to ~1% — including below
+ * the first grid point, where the crossing is interpolated from (0, 0)
+ * instead of returning the 5% floor (QC Round 2, N1: a young pool with
+ * +0.004% fees had its breakeven overstated as ±5% when the true crossing
+ * was ~0.01%). Null when a side never crosses within ±200%. The UI states
+ * both sides — a one-sided breakeven hid the fact that the down side often
+ * breaks first.
  */
 export function breakevenMovesPct(
   plan: PlanInput,
@@ -330,7 +336,10 @@ export function breakevenMovesPct(
     for (const m of grid) {
       const il = Math.abs(worstCaseCurve(plan, [sign * m])[0].ilPct);
       if (il > feeIncomePct) {
-        if (prevM === 0) return sign * m;
+        // Below the first grid point, interpolate from (0, 0): the IL at
+        // a 0% move is 0, so the crossing is feeIncomePct / il of the way
+        // to the first grid point — never the 5% floor (QC Round 2, N1).
+        if (prevM === 0) return sign * (feeIncomePct <= 0 ? 0 : (feeIncomePct / il) * m);
         const frac = (feeIncomePct - prevIl) / (il - prevIl);
         return sign * (prevM + frac * (m - prevM));
       }
